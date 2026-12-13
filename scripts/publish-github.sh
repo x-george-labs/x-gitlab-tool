@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# 将当前 HEAD 的代码以“不含 docs/ 的单次快照”推送到 github 远端。
+# 用法: scripts/publish-github.sh [remote=github] [branch=main]
+set -euo pipefail
+
+remote="${1:-github}"
+branch="${2:-main}"
+root="$(git rev-parse --show-toplevel)"
+tmp="$(mktemp -d)"
+cleanup() { rm -rf "$tmp"; }
+trap cleanup EXIT
+
+git archive HEAD | tar -x -C "$tmp"
+rm -rf "$tmp/docs"
+
+cd "$tmp"
+git init -q
+git add -A
+
+name="${GIT_AUTHOR_NAME:-$(git -C "$root" config user.name 2>/dev/null || true)}"
+email="${GIT_AUTHOR_EMAIL:-$(git -C "$root" config user.email 2>/dev/null || true)}"
+name="${name:-x-gitlab-tool}"
+email="${email:-noreply@example.com}"
+
+git -c user.name="$name" -c user.email="$email" commit -qm "publish: $(git -C "$root" rev-parse --short HEAD)"
+
+url="$(git -C "$root" remote get-url --push "$remote" 2>/dev/null || git -C "$root" remote get-url "$remote")"
+git push --force "$url" "HEAD:$branch"

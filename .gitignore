@@ -1,0 +1,31 @@
+/target
+.logs
+**/logs
+**/*.log
+
+# 本地工具状态
+.superpowers
+superpowers
+
+# 本地令牌文件，避免通过 -e 指向仓库内路径时被误提交
+.x-gitlab-tool-env
+**/.x-gitlab-tool-env
+
+# 常见敏感/本地文件
+.env
+.env.*
+*.db
+*.sqlite
+*.sqlite3
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+.DS_Store
+.idea/
+.vscode/
+
+# Python 缓存
+__pycache__/
+*.pyc

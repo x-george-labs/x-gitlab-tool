@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/x-gitlab-tool-cli",
+    "crates/x-gitlab-tool-ui",
+]
+
+[workspace.dependencies]
+# 内部核心库（CLI 同时提供 `x-gitlab-tool` 库与二进制）
+x-gitlab-tool = { path = "crates/x-gitlab-tool-cli", version = "1.0.0" }
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"

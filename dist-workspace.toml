@@ -1,0 +1,42 @@
+[workspace]
+members = ["cargo:."]
+
+# Config for 'dist'
+[dist]
+# The preferred dist version to use in CI (Cargo.toml SemVer syntax)
+cargo-dist-version = "0.34.0"
+# CI provider: generate a GitHub Actions release workflow
+ci = ["github"]
+# Release hosting: publish artifacts to GitHub Releases
+hosting = ["github"]
+# No extra installers; ship plain archives (tar.xz / zip) only
+installers = []
+# 同时发布 CLI 与桌面端 UI 两个版本
+packages = ["x-gitlab-tool", "x-gitlab-tool-ui"]
+# 每个发布压缩包都带上 BSL 授权说明与第三方声明文件。
+include = [
+    "LICENSE",
+    "LICENSE-COMMERCIAL.md",
+    "LICENSING.md",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md",
+    "THIRD_PARTY_LICENSES.md",
+]
+# Target platforms to build apps for (Rust target-triple syntax)
+targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "aarch64-pc-windows-msvc", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+
+# gpui 在 Linux 上构建所需的系统库；上游依赖变化时按需调整。
+[dist.dependencies.apt]
+pkg-config = "*"
+libssl-dev = "*"
+libxkbcommon-dev = "*"
+libxkbcommon-x11-dev = "*"
+libwayland-dev = "*"
+libx11-xcb-dev = "*"
+libxcb-randr0-dev = "*"
+libxcb-shape0-dev = "*"
+libxcb-xfixes0-dev = "*"
+libxcb-render0-dev = "*"
+libxcb-xkb-dev = "*"
+libfontconfig1-dev = "*"
+libfreetype6-dev = "*"

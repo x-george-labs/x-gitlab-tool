@@ -1,0 +1,22 @@
+[package]
+name = "x-gitlab-tool-ui"
+version = "1.0.0"
+edition = "2024"
+authors = ["x-george <work.george@outlook.com>"]
+description = "Desktop UI for x-gitlab-tool (GPUI)."
+license = "BUSL-1.1"
+repository = "https://github.com/x-george-labs/x-gitlab-tool"
+publish = false
+
+[package.metadata.dist]
+# 发布到 GitHub Release 的 UI 版本
+dist = true
+
+[dependencies]
+x-gitlab-tool = { workspace = true }
+gpui-kit = "0.13"
+rusqlite = { version = "0.43", features = ["bundled"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+thiserror = "2"
+shell-words = "1"
+chrono = "0.4"
