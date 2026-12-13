@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 将当前 HEAD 的代码以“不含 docs/ 的单次快照”推送到 github 远端。
+# 将当前 HEAD 的代码以“仅保留脱敏 docs/assets/ 的单次快照”推送到 github 远端。
 # 用法: scripts/publish-github.sh [remote=github] [branch=main]
 set -euo pipefail
 
@@ -11,7 +11,10 @@ cleanup() { rm -rf "$tmp"; }
 trap cleanup EXIT
 
 git archive HEAD | tar -x -C "$tmp"
-rm -rf "$tmp/docs"
+find "$tmp/docs" -mindepth 1 -maxdepth 1 ! -name assets -exec rm -rf {} + 2>/dev/null || true
+rm -rf "$tmp/docs/assets"
+mkdir -p "$tmp/docs"
+cp -R "$root/docs/assets" "$tmp/docs/assets"
 
 cd "$tmp"
 git init -q

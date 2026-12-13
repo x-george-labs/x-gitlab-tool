@@ -1,6 +1,6 @@
 #!/bin/sh
-# docs/（含 AI 文档 docs/superpowers/ 与 README 素材 docs/assets/）
-# 不推送到 GitHub；局域网/内部 Git 仓库允许。
+# 禁止直接向 GitHub 推送 docs/：历史中仍可能包含未脱敏截图。
+# docs/assets/ 通过 scripts/publish-github.sh 快照公开；docs/superpowers/ 仅限局域网。
 remote="$1"
 url=$(git remote get-url --push "$remote" 2>/dev/null || printf '%s' "$remote")
 
@@ -26,9 +26,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 done
 
 if [ "$failed" = "1" ]; then
-  echo "拒绝推送：docs/ 不允许推送到 GitHub（当前远端: $remote）。" >&2
-  echo "docs/superpowers/ 等 AI 文档可以推送到局域网 Git 仓库。" >&2
-  echo "如需把代码发布到 github，请使用 scripts/publish-github.sh（生成不含 docs/ 的快照）。" >&2
+  echo "拒绝推送：docs/ 不允许直接推送到 GitHub（当前远端: $remote）。" >&2
+  echo "历史中可能仍包含未脱敏截图；docs/assets/ 请通过快照脚本公开。" >&2
+  echo "请使用 scripts/publish-github.sh（仅保留 docs/assets/，剔除 docs/superpowers/）。" >&2
   exit 1
 fi
 exit 0

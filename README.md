@@ -456,16 +456,15 @@ macOS 首次运行从网络下载且未签名的 `x-gitlab-tool` 时，会提示
 
 ## 隐私与远端策略
 
-- `docs/`（含 AI 文档 `docs/superpowers/` 与 README 素材 `docs/assets/`）**不推送到 GitHub**；
-  允许推送到局域网/内部 Git 仓库。
-- 仓库内置 `core.hooksPath=.githooks` 的 `pre-push` 钩子，会按远端 URL 判断：
-  GitHub 远端拒绝包含 `docs/` 的推送，局域网/内部 Git 允许 `docs/superpowers/` 和 `docs/assets/`。
-- `docs/superpowers/` 下的计划、规格等 AI 文档可以正常提交并推送到局域网 Git；`docs/assets/` 等 README 素材也可正常提交。
+- `docs/assets/` 是 README 的依赖资源，已脱敏，**通过快照脚本公开到 GitHub**。
+- `docs/superpowers/` 下的 AI 计划、规格等文档**只推送到局域网/内部 Git**，不公开。
+- 仓库内置 `core.hooksPath=.githooks` 的 `pre-push` 钩子，会拒绝直接向 GitHub 推送包含 `docs/` 的提交；
+  历史中可能仍有旧截图，因此 GitHub 发布只能走快照脚本。
   新克隆后请执行一次：
   ```bash
   git config core.hooksPath .githooks
   ```
-- 如需把代码发布到 github，请使用快照脚本（会剔除 `docs/`，不携带本地历史）：
+- 如需把代码发布到 github，请使用快照脚本（保留 `docs/assets/`，剔除 `docs/superpowers/`，不携带本地历史）：
   ```bash
   git remote add github git@github.com:<org>/<repo>.git
   scripts/publish-github.sh github main
