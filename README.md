@@ -457,14 +457,15 @@ macOS 首次运行从网络下载且未签名的 `x-gitlab-tool` 时，会提示
 ## 隐私与远端策略
 
 - `docs/assets/` 是 README 的依赖资源，已脱敏，**通过快照脚本公开到 GitHub**。
-- `docs/superpowers/` 下的 AI 计划、规格等文档**只推送到局域网/内部 Git**，不公开。
-- 仓库内置 `core.hooksPath=.githooks` 的 `pre-push` 钩子，会拒绝直接向 GitHub 推送包含 `docs/` 的提交；
-  历史中可能仍有旧截图，因此 GitHub 发布只能走快照脚本。
+- `docs/ai/` 是项目通用的 AI 文档目录，统一存放所有 AI 中间产物（`plans/` 计划文档、`specs/` 规格设计、`impl/` 实施文档等，规范见 `docs/ai/README.md`）：**仅允许在 `dev` 分支提交并推送到局域网/内部 Git，`main` 分支不允许包含 `docs/ai/`（需在 `main` 的 `.gitignore` 中忽略 `/docs/ai/`），也不公开到 GitHub**。
+- 仓库内置 `core.hooksPath=.githooks` 的 `pre-commit` 与 `pre-push` 钩子：
+  - 在 `main` 分支提交或推送 `docs/ai/` 时会被自动拦截；
+  - 向 GitHub 直接推送包含 `docs/` 的提交也会被拒绝（历史中可能仍有旧截图，因此 GitHub 发布只能走快照脚本）。
   新克隆后请执行一次：
   ```bash
   git config core.hooksPath .githooks
   ```
-- 如需把代码发布到 github，请使用快照脚本（保留 `docs/assets/`，剔除 `docs/superpowers/`，不携带本地历史）：
+- 如需把代码发布到 github，请使用快照脚本（保留 `docs/assets/`，剔除 `docs/ai/` 等其余 `docs/` 目录，并自动在快照 `.gitignore` 中写入 `/docs/ai/`，不携带本地历史）：
   ```bash
   git remote add github git@github.com:<org>/<repo>.git
   scripts/publish-github.sh github main

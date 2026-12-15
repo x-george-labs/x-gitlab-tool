@@ -112,8 +112,9 @@ fn segment(
             state.set_mode(mode);
             cx.notify();
         });
-        if mode == ViewMode::Remote {
-            app::load_remote_roots(&entity, cx);
+        match mode {
+            ViewMode::Remote => app::reload_remote_current(&entity, cx),
+            ViewMode::Local => app::load_local_repo_statuses(&entity, cx),
         }
     })
 }

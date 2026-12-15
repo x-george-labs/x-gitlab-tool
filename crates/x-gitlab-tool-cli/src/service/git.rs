@@ -26,6 +26,19 @@ use std::time::Duration;
 
 use crate::service::progress::{GitFailureKind, GitOperation, ProgressEvent, ProgressSink};
 
+/// 构造 `git` 子进程命令；在 Windows 上附加 `CREATE_NO_WINDOW`，
+/// 避免 GUI（`windows_subsystem = "windows"`）调用 git 时闪烁黑色控制台窗口。
+pub fn git_command() -> Command {
+    let mut cmd = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 /// git 提交身份；用作 `git -c user.name=... -c user.email=...`。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitIdentity {
@@ -161,7 +174,7 @@ impl GitService {
 
     /// 列出本地与远端分支；非零退出视为错误，且不发送进度事件。
     pub fn list_branches(&self, repo: &Path) -> Result<Vec<String>, GitError> {
-        let output = Command::new("git")
+        let output = git_command()
             .args(["branch", "-a"])
             .current_dir(repo)
             .output()
@@ -185,7 +198,7 @@ impl GitService {
 
     /// 仓库的默认分支：优先 `origin/HEAD`，其次当前 HEAD 分支。
     pub fn default_branch(&self, repo: &Path) -> Result<String, GitError> {
-        let symbolic = Command::new("git")
+        let symbolic = git_command()
             .args(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
             .current_dir(repo)
             .output()
@@ -201,7 +214,7 @@ impl GitService {
             }
         }
 
-        let head = Command::new("git")
+        let head = git_command()
             .args(["rev-parse", "--abbrev-ref", "HEAD"])
             .current_dir(repo)
             .output()
@@ -419,7 +432,7 @@ impl GitService {
             cwd: cwd.to_path_buf(),
         });
 
-        let mut command = Command::new("git");
+        let mut command = git_command();
         command
             .args(&full_args)
             .current_dir(cwd)

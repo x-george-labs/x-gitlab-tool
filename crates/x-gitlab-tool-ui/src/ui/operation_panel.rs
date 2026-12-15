@@ -392,6 +392,8 @@ fn operation_select(
 
             if kind == OperationKind::SetCommitIdentity {
                 app::load_local_commit_users(&item_entity, cx);
+            } else if item_entity.read(cx).mode == ViewMode::Local {
+                app::load_local_repo_statuses(&item_entity, cx);
             }
         }));
     }

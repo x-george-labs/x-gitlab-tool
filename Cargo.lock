@@ -8688,6 +8688,7 @@ name = "x-gitlab-tool-ui"
 version = "1.0.0"
 dependencies = [
  "chrono",
+ "embed-resource",
  "gpui-kit",
  "rusqlite",
  "shell-words",

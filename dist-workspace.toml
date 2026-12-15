@@ -11,8 +11,10 @@ ci = ["github"]
 hosting = ["github"]
 # No extra installers; ship plain archives (tar.xz / zip) only
 installers = []
-# 同时发布 CLI 与桌面端 UI 两个版本
-packages = ["x-gitlab-tool", "x-gitlab-tool-ui"]
+# 允许在 .github/workflows/release.yml 中维护自定义的 UI 打包任务（绿色包 / macOS DMG）
+allow-dirty = ["ci"]
+# cargo-dist 负责 CLI 压缩包；桌面端 UI 由 release.yml 中的 build-ui-packages 任务产出绿色包与 macOS DMG
+packages = ["x-gitlab-tool"]
 # 每个发布压缩包都带上 BSL 授权说明与第三方声明文件。
 include = [
     "LICENSE",
@@ -22,21 +24,5 @@ include = [
     "THIRD_PARTY_NOTICES.md",
     "THIRD_PARTY_LICENSES.md",
 ]
-# Target platforms to build apps for (Rust target-triple syntax)
-targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "aarch64-pc-windows-msvc", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
-
-# gpui 在 Linux 上构建所需的系统库；上游依赖变化时按需调整。
-[dist.dependencies.apt]
-pkg-config = "*"
-libssl-dev = "*"
-libxkbcommon-dev = "*"
-libxkbcommon-x11-dev = "*"
-libwayland-dev = "*"
-libx11-xcb-dev = "*"
-libxcb-randr0-dev = "*"
-libxcb-shape0-dev = "*"
-libxcb-xfixes0-dev = "*"
-libxcb-render0-dev = "*"
-libxcb-xkb-dev = "*"
-libfontconfig1-dev = "*"
-libfreetype6-dev = "*"
+# Target platforms to build apps for (Rust target-triple syntax; 不构建 Windows ARM64)
+targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]

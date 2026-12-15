@@ -16,10 +16,10 @@
 
 //! x-gitlab-tool 桌面端入口。
 //!
-//! 本 crate 目前只搭建分层框架，尚未实现 GPUI 业务逻辑。
-//! 实现计划见 `docs/superpowers/plans/2026-12-08-gpui-app.md`，
-//! 设计说明见 `docs/superpowers/specs/2026-12-08-gpui-app-design.md`。
+//! AI 协作计划、规格与实施记录统一存放于 `docs/ai/`（见 `docs/ai/README.md`；
+//! 实现笔记见 `docs/ai/impl/x-gitlab-tool-ui-notes.md`）。
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![allow(dead_code)]
 
 mod app;

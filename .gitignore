@@ -6,6 +6,8 @@
 # 本地工具状态
 .superpowers
 superpowers
+# AI 中间产物统一放在 docs/ai/（dev 分支允许提交，main 分支在 .gitignore 中加入 /docs/ai/ 并由 .githooks 拦截）
+docs/ai
 
 # 本地令牌文件，避免通过 -e 指向仓库内路径时被误提交
 .x-gitlab-tool-env

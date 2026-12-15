@@ -20,5 +20,8 @@ pub mod client;
 pub mod model;
 pub mod tree;
 
-pub use model::{RemoteNode, RemoteNodeKind, build_child_nodes};
-pub use tree::GitLabTree;
+pub use model::{
+    RemoteNode, RemoteNodeKind, append_unique_nodes, build_child_nodes, build_search_nodes,
+    build_top_level_nodes,
+};
+pub use tree::{GitLabTree, REMOTE_PAGE_SIZE};

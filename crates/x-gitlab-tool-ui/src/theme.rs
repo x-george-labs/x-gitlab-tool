@@ -29,6 +29,8 @@ pub const WINDOW_HEIGHT: f32 = 800.0;
 pub const MIN_WIDTH: f32 = 980.0;
 pub const MIN_HEIGHT: f32 = 680.0;
 
+pub const APP_ID: &str = "com.x-george-labs.x-gitlab-tool";
+
 pub fn window_options(cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -41,6 +43,7 @@ pub fn window_options(cx: &App) -> WindowOptions {
             title: Some("x-gitlab-tool".into()),
             ..Default::default()
         }),
+        app_id: Some(APP_ID.into()),
         ..Default::default()
     }
 }

@@ -26,13 +26,16 @@ use gpui_kit::*;
 
 use crate::app::{self, UiInputs};
 use crate::gitlab::{RemoteNode, RemoteNodeKind};
-use crate::local::LocalNode;
+use crate::local::{LocalNode, RepoStatus};
 use crate::operations::OperationKind;
 use crate::selection::GroupCheckState;
-use crate::state::{AppState, ViewMode, local_descendant_ids, remote_descendant_ids};
+use crate::state::{
+    AppState, ViewMode, local_descendant_ids, remote_descendant_group_ids, remote_descendant_ids,
+};
 use crate::ui::components::{
-    self, BG_TRACK, OUTLINE_VARIANT, PRIMARY, PRIMARY_CONTAINER, RADIUS_PILL, RADIUS_TAG,
-    SEARCH_BG, SURFACE_CONTAINER_LOW, TEXT, TEXT_SECONDARY, TEXT_TERTIARY,
+    self, BG_TRACK, DANGER, DANGER_SOFT, OUTLINE_VARIANT, PRIMARY, PRIMARY_CONTAINER, RADIUS_PILL,
+    RADIUS_TAG, SEARCH_BG, SUCCESS, SURFACE_CONTAINER_LOW, TEXT, TEXT_SECONDARY, TEXT_TERTIARY,
+    WARNING,
 };
 
 pub fn render(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) -> Div {
@@ -154,10 +157,7 @@ fn refresh_button(state: &AppState, entity: &Entity<AppState>) -> impl IntoEleme
             let mode = refresh_entity.read(cx).mode;
             match mode {
                 ViewMode::Remote => {
-                    refresh_entity.update(cx, |state, _| {
-                        state.remote.current_group = None;
-                    });
-                    app::load_remote_roots(&refresh_entity, cx);
+                    app::reload_remote_current(&refresh_entity, cx);
                 }
                 ViewMode::Local => {
                     let root = refresh_entity.read(cx).local.root.clone();
@@ -180,17 +180,55 @@ fn list_panel(
     controls: Option<Div>,
     remote: bool,
 ) -> Div {
-    let list = div()
+    let scroll_handle = if remote {
+        &state.remote_scroll
+    } else {
+        &state.local_scroll
+    };
+    let scroll_entity = entity.clone();
+    let scroll_area = div()
         .id(ElementId::Name(id.into()))
+        .size_full()
         .flex()
         .flex_col()
-        .gap(px(2.0))
-        .p(px(2.0))
-        .children(rows)
-        .overflow_y_scrollbar()
+        .overflow_y_scroll()
+        .track_scroll(scroll_handle)
+        .on_scroll(move |event, window, cx| {
+            let delta_y = match event.delta {
+                ScrollDelta::Lines(delta) => delta.y,
+                ScrollDelta::Pixels(delta) => f32::from(delta.y),
+            };
+            if delta_y < 0.0 {
+                let entity = scroll_entity.clone();
+                window.defer(cx, move |_, cx| {
+                    if remote {
+                        app::maybe_load_more_remote(&entity, cx);
+                    } else {
+                        app::maybe_load_more_local(&entity, cx);
+                    }
+                });
+            }
+        })
+        .child(
+            div()
+                .flex_none()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .p(px(2.0))
+                .children(rows),
+        );
+
+    let list = div()
+        .relative()
         .flex_1()
         .min_h(px(0.0))
-        .min_w(px(0.0));
+        .min_w(px(0.0))
+        .w_full()
+        .overflow_hidden()
+        .child(scroll_area)
+        .vertical_scrollbar(scroll_handle);
 
     let mut panel = components::card()
         .flex()
@@ -225,19 +263,31 @@ fn list_panel(
 
 fn render_remote(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) -> Div {
     let query = state.tree_search.trim().to_lowercase();
+    // 服务端搜索结果已按关键词过滤（可能命中路径或描述），不再在前端按名称二次误过滤。
+    let client_filter = if state.remote.is_server_search() {
+        ""
+    } else {
+        query.as_str()
+    };
     let mut rows: Vec<Div> = Vec::new();
+    rows.push(remote_back_row(state, entity));
 
     if state.remote.loading {
         rows.push(components::empty_state(
             IconName::LoaderCircle,
             "加载中…",
-            "正在获取 GitLab 仓库列表",
+            if query.is_empty() {
+                "正在获取 GitLab 仓库列表"
+            } else {
+                "正在远端搜索分组与项目"
+            },
         ));
     } else {
+        let before_items = rows.len();
         for node in &state.remote.roots {
-            collect_remote_rows(node, 0, state, entity, &query, &mut rows);
+            collect_remote_rows(node, 0, state, entity, client_filter, &mut rows);
         }
-        if rows.is_empty() {
+        if rows.len() == before_items {
             rows.push(if query.is_empty() {
                 components::empty_state(
                     IconName::FolderSearch,
@@ -247,6 +297,23 @@ fn render_remote(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>)
             } else {
                 components::empty_state(IconName::Search, "没有匹配的项目", "试试其他关键词")
             });
+        } else if state.remote.loading_more {
+            rows.push(load_more_footer(
+                ElementId::Name("remote-loading-more".into()),
+                "正在加载更多…",
+                true,
+                None,
+            ));
+        } else if state.remote.has_more() {
+            let more_entity = entity.clone();
+            rows.push(load_more_footer(
+                ElementId::Name("remote-load-more".into()),
+                "向下滚动或点击加载更多",
+                false,
+                Some(Box::new(move |_, _, cx| {
+                    app::load_more_remote(&more_entity, cx);
+                })),
+            ));
         }
     }
 
@@ -263,6 +330,77 @@ fn render_remote(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>)
         None,
         true,
     )
+}
+
+/// 远端列表最上方的“返回上层”条目：在分组内可点击回退一层，在根层置灰展示。
+fn remote_back_row(state: &AppState, entity: &Entity<AppState>) -> Div {
+    let can_go_up = !state.remote.nav_stack.is_empty();
+    let hint = if !can_go_up {
+        "已在最上层".to_string()
+    } else if state.remote.nav_stack.len() >= 2 {
+        state.remote.nav_stack[state.remote.nav_stack.len() - 2]
+            .name
+            .clone()
+    } else {
+        "最上层".to_string()
+    };
+
+    let base = div()
+        .id(ElementId::Name("remote-nav-up".into()))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .w_full()
+        .h(px(34.0))
+        .px(px(10.0))
+        .mb(px(2.0))
+        .rounded(px(12.0))
+        .bg(rgb(SURFACE_CONTAINER_LOW))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .min_w(px(0.0))
+                .child(
+                    Icon::new(IconName::CornerLeftUp)
+                        .size(px(13.5))
+                        .text_color(rgb(if can_go_up { PRIMARY } else { TEXT_TERTIARY })),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(if can_go_up { TEXT } else { TEXT_TERTIARY }))
+                        .child("返回上层"),
+                ),
+        )
+        .child(
+            div()
+                .max_w(px(140.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(px(11.0))
+                .text_color(rgb(TEXT_TERTIARY))
+                .child(hint),
+        );
+
+    let item = if can_go_up {
+        let back_entity = entity.clone();
+        base.hover(|this| this.bg(rgb(BG_TRACK)))
+            .on_click(move |_, window, cx| {
+                app::navigate_remote_up(&back_entity, window, cx);
+            })
+            .into_any_element()
+    } else {
+        base.into_any_element()
+    };
+
+    div().w_full().child(item)
 }
 
 fn remote_project_count(nodes: &[RemoteNode]) -> usize {
@@ -305,7 +443,70 @@ fn collect_remote_rows(
         for child in &node.children {
             collect_remote_rows(child, depth + 1, state, entity, query, out);
         }
+        if node.has_more_children()
+            && let Some(group) = &node.group
+        {
+            let group_id = group.id;
+            let more_entity = entity.clone();
+            let loading = node.loading;
+            let row = div()
+                .w_full()
+                .pl(px(12.0 + (depth + 1) as f32 * 15.0))
+                .child(load_more_footer(
+                    ElementId::Name(format!("remote-child-more:{group_id}").into()),
+                    if loading {
+                        "正在加载更多…"
+                    } else {
+                        "加载更多子项"
+                    },
+                    loading,
+                    (!loading).then(|| {
+                        Box::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                            app::load_more_remote_children(&more_entity, group_id, cx);
+                        }) as FooterClickHandler
+                    }),
+                ));
+            out.push(row);
+        }
     }
+}
+
+type FooterClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+fn load_more_footer(
+    id: ElementId,
+    label: &'static str,
+    loading: bool,
+    on_click: Option<FooterClickHandler>,
+) -> Div {
+    let icon = if loading {
+        IconName::LoaderCircle
+    } else {
+        IconName::ChevronDown
+    };
+    let base = div()
+        .id(id)
+        .w_full()
+        .h(px(30.0))
+        .mt(px(2.0))
+        .rounded(px(10.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .text_size(px(11.5))
+        .text_color(rgb(if loading { TEXT_TERTIARY } else { PRIMARY }))
+        .child(Icon::new(icon).size(px(12.0)))
+        .child(label);
+    let inner = match on_click {
+        Some(handler) => base
+            .hover(|this| this.bg(rgb(BG_TRACK)))
+            .on_click(move |event, window, cx| handler(event, window, cx))
+            .into_any_element(),
+        None => base.into_any_element(),
+    };
+    div().w_full().child(inner)
 }
 
 fn remote_row(
@@ -318,6 +519,7 @@ fn remote_row(
     let is_group = matches!(node.kind, RemoteNodeKind::Group);
     let group_id = node.group.as_ref().map(|group| group.id);
     let descendants = remote_descendant_ids(node);
+    let descendant_groups = remote_descendant_group_ids(node);
 
     let (checked, indeterminate) = if is_group {
         let group_selected =
@@ -338,6 +540,7 @@ fn remote_row(
     let cb_entity = entity.clone();
     let cb_node_id = node.id.clone();
     let cb_descendants = descendants.clone();
+    let cb_descendant_groups = descendant_groups;
     let checkbox = Checkbox::new(ElementId::Name(format!("remote-cb:{}", node.id).into()))
         .checked(checked)
         .indeterminate(indeterminate)
@@ -345,12 +548,15 @@ fn remote_row(
             let next = *next;
             let node_id = cb_node_id.clone();
             let descendants = cb_descendants.clone();
+            let descendant_groups = cb_descendant_groups.clone();
             cb_entity.update(cx, move |state, cx| {
-                if let Some(group_id) = group_id {
-                    if next {
-                        state.remote.selected_group_ids.insert(group_id);
-                    } else {
-                        state.remote.selected_group_ids.remove(&group_id);
+                if group_id.is_some() {
+                    for id in descendant_groups {
+                        if next {
+                            state.remote.selected_group_ids.insert(id);
+                        } else {
+                            state.remote.selected_group_ids.remove(&id);
+                        }
                     }
                     state.selection.toggle_group(&descendants, next);
                 } else {
@@ -360,26 +566,58 @@ fn remote_row(
             });
         });
 
-    let name = node.name.clone();
-    let name_entity = entity.clone();
+    let row_icon = if is_group {
+        IconName::Folder
+    } else {
+        IconName::Cloud
+    };
+
+    let display_name = if state.remote.is_server_search() {
+        match &node.kind {
+            RemoteNodeKind::Group => node
+                .group
+                .as_ref()
+                .map(|group| group.full_path.clone())
+                .unwrap_or_else(|| node.name.clone()),
+            RemoteNodeKind::Project(project) => project.path_with_namespace.clone(),
+        }
+    } else {
+        node.name.clone()
+    };
+    let enter_entity = entity.clone();
     let click_group = group_id;
-    let name_element = div()
+    let label_element = div()
         .id(ElementId::Name(format!("remote-name:{}", node.id).into()))
         .flex_1()
         .min_w(px(0.0))
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_ellipsis()
-        .text_size(px(13.0))
-        .text_color(rgb(TEXT))
-        .child(name)
-        .on_click(move |_, _, cx| {
-            if let Some(group_id) = click_group {
-                name_entity.update(cx, |state, cx| {
-                    state.remote.current_group = Some(group_id);
-                    cx.notify();
-                });
-                app::load_remote_children(&name_entity, group_id, cx);
+        .h_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(
+            div().w(px(15.0)).flex().justify_center().child(
+                Icon::new(row_icon)
+                    .size(px(13.0))
+                    .text_color(rgb(if is_group { TEXT_SECONDARY } else { PRIMARY })),
+            ),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(px(13.0))
+                .text_color(rgb(TEXT))
+                .child(display_name),
+        )
+        .on_click(move |event, window, cx| {
+            if let Some(group_id) = click_group
+                && event.click_count() >= 2
+            {
+                app::enter_remote_group(&enter_entity, group_id, window, cx);
             }
         });
 
@@ -389,9 +627,14 @@ fn remote_row(
         Some(expand_arrow(
             ElementId::Name(format!("remote-chevron:{}", node.id).into()),
             expanded,
+            node.loading,
             move |_, _, cx| {
                 if let Some(group_id) = arrow_group {
-                    let (expanded, loaded) = arrow_entity.read(cx).remote_group_state(group_id);
+                    let (expanded, loaded, loading) =
+                        arrow_entity.read(cx).remote_group_state(group_id);
+                    if loading {
+                        return;
+                    }
                     if expanded {
                         arrow_entity.update(cx, |state, cx| {
                             state.set_remote_expanded(group_id, false);
@@ -404,7 +647,7 @@ fn remote_row(
                         });
                     } else {
                         arrow_entity.update(cx, |state, cx| {
-                            state.remote.current_group = Some(group_id);
+                            state.set_remote_loading(group_id, true);
                             cx.notify();
                         });
                         app::load_remote_children(&arrow_entity, group_id, cx);
@@ -424,12 +667,6 @@ fn remote_row(
         RemoteNodeKind::Group => None,
     };
 
-    let row_icon = if is_group {
-        IconName::Folder
-    } else {
-        IconName::Cloud
-    };
-
     let mut row = div()
         .flex()
         .flex_row()
@@ -442,14 +679,7 @@ fn remote_row(
         .rounded(px(14.0))
         .hover(|this| this.bg(rgb(BG_TRACK)))
         .child(checkbox)
-        .child(
-            div().w(px(15.0)).flex().justify_center().child(
-                Icon::new(row_icon)
-                    .size(px(13.0))
-                    .text_color(rgb(if is_group { TEXT_SECONDARY } else { PRIMARY })),
-            ),
-        )
-        .child(name_element);
+        .child(label_element);
 
     if let Some(badge) = badge {
         row = row.child(badge);
@@ -553,12 +783,42 @@ fn render_local(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) 
     } else {
         match &state.local.tree {
             Some(tree) => {
+                let mut collector = LocalRowCollector {
+                    remaining: state.local.visible_limit,
+                    truncated: false,
+                    rows: &mut rows,
+                };
                 let root_expanded = !state.collapsed_local.contains(&tree.id) || !query.is_empty();
                 if tree.is_repo && local_subtree_matches(tree, &query) {
-                    rows.push(local_row(tree, 0, root_expanded, state, entity));
+                    if collector.remaining > 0 {
+                        collector
+                            .rows
+                            .push(local_row(tree, 0, root_expanded, state, entity));
+                        collector.remaining -= 1;
+                    } else {
+                        collector.truncated = true;
+                    }
                 }
                 for child in &tree.children {
-                    collect_local_rows(child, 0, state, entity, &query, &mut rows);
+                    collector.collect(child, 0, state, entity, &query);
+                }
+                let truncated = collector.truncated;
+                if truncated {
+                    let more_entity = entity.clone();
+                    rows.push(load_more_footer(
+                        ElementId::Name("local-load-more".into()),
+                        "向下滚动或点击加载更多",
+                        false,
+                        Some(Box::new(move |_, _, cx| {
+                            more_entity.update(cx, |state, cx| {
+                                state.local.visible_limit = state
+                                    .local
+                                    .visible_limit
+                                    .saturating_add(crate::state::LOCAL_PAGE_SIZE);
+                                cx.notify();
+                            });
+                        })),
+                    ));
                 }
                 if rows.is_empty() {
                     rows.push(if query.is_empty() {
@@ -631,26 +891,39 @@ fn local_subtree_matches(node: &LocalNode, query: &str) -> bool {
         .any(|child| local_subtree_matches(child, query))
 }
 
-fn collect_local_rows(
-    node: &LocalNode,
-    depth: usize,
-    state: &AppState,
-    entity: &Entity<AppState>,
-    query: &str,
-    out: &mut Vec<Div>,
-) {
-    if !local_subtree_matches(node, query) {
-        return;
-    }
-    let expanded = if query.is_empty() {
-        !state.collapsed_local.contains(&node.id)
-    } else {
-        true
-    };
-    out.push(local_row(node, depth, expanded, state, entity));
-    if expanded {
-        for child in &node.children {
-            collect_local_rows(child, depth + 1, state, entity, query, out);
+struct LocalRowCollector<'a> {
+    remaining: usize,
+    truncated: bool,
+    rows: &'a mut Vec<Div>,
+}
+
+impl LocalRowCollector<'_> {
+    fn collect(
+        &mut self,
+        node: &LocalNode,
+        depth: usize,
+        state: &AppState,
+        entity: &Entity<AppState>,
+        query: &str,
+    ) {
+        if !local_subtree_matches(node, query) {
+            return;
+        }
+        if self.remaining == 0 {
+            self.truncated = true;
+            return;
+        }
+        let expanded = if query.is_empty() {
+            !state.collapsed_local.contains(&node.id)
+        } else {
+            true
+        };
+        self.rows.push(local_row(node, depth, expanded, state, entity));
+        self.remaining -= 1;
+        if expanded {
+            for child in &node.children {
+                self.collect(child, depth + 1, state, entity, query);
+            }
         }
     }
 }
@@ -756,26 +1029,44 @@ fn local_row(
         row = row.bg(rgb(PRIMARY_CONTAINER));
     }
 
-    if state.operation.kind == OperationKind::SetCommitIdentity && node.is_repo {
-        if let Some(user) = state.local.commit_users.get(&node.id) {
-            let (text, color) = match user {
-                Some(name) => (name.clone(), TEXT_SECONDARY),
-                None => ("未设置".to_string(), TEXT_TERTIARY),
-            };
+    if node.is_repo {
+        if state.operation.kind == OperationKind::SetCommitIdentity {
+            if let Some(user) = state.local.commit_users.get(&node.id) {
+                let (text, color) = match user {
+                    Some(name) => (name.clone(), TEXT_SECONDARY),
+                    None => ("未设置".to_string(), TEXT_TERTIARY),
+                };
+                row = row.child(
+                    components::small_badge(text, SURFACE_CONTAINER_LOW, color)
+                        .flex_shrink_0()
+                        .max_w(px(140.0))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis(),
+                );
+            } else if state.local.commit_users_loading {
+                row = row.child(components::small_badge(
+                    "…",
+                    SURFACE_CONTAINER_LOW,
+                    TEXT_TERTIARY,
+                ));
+            }
+        } else if let Some(status) = state.local.repo_statuses.get(&node.id) {
+            if let Some(status) = status {
+                row = row.child(local_status_badges(&node.id, status));
+            } else {
+                row = row.child(status_icon_pill(
+                    IconName::CircleQuestionMark,
+                    None,
+                    rgb(SURFACE_CONTAINER_LOW).into(),
+                    TEXT_TERTIARY,
+                ));
+            }
+        } else if state.local.repo_statuses_loading {
             row = row.child(
-                components::small_badge(text, SURFACE_CONTAINER_LOW, color)
-                    .flex_shrink_0()
-                    .max_w(px(140.0))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis(),
+                components::small_badge("…", SURFACE_CONTAINER_LOW, TEXT_TERTIARY)
+                    .flex_shrink_0(),
             );
-        } else if state.local.commit_users_loading {
-            row = row.child(components::small_badge(
-                "…",
-                SURFACE_CONTAINER_LOW,
-                TEXT_TERTIARY,
-            ));
         }
     }
 
@@ -804,6 +1095,7 @@ fn local_row(
         row = row.child(expand_arrow(
             ElementId::Name(format!("local-chevron:{}", node.id).into()),
             expanded,
+            false,
             move |_, _, cx| {
                 let id = toggle_id.clone();
                 toggle_entity.update(cx, move |state, cx| {
@@ -819,12 +1111,20 @@ fn local_row(
     row
 }
 
-/// Material 展开/收起箭头：28×28 点击区域 + 方向图标。
+/// Material 展开/收起箭头：28×28 点击区域 + 方向图标（加载中显示加载图标）。
 fn expand_arrow(
     id: ElementId,
     expanded: bool,
+    loading: bool,
     handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let icon = if loading {
+        IconName::LoaderCircle
+    } else if expanded {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    };
     div()
         .id(id)
         .size(px(22.0))
@@ -834,15 +1134,102 @@ fn expand_arrow(
         .rounded(px(RADIUS_PILL))
         .text_color(rgb(TEXT_SECONDARY))
         .hover(|this| this.bg(rgb(BG_TRACK)).text_color(rgb(PRIMARY)))
-        .child(
-            Icon::new(if expanded {
-                IconName::ChevronDown
-            } else {
-                IconName::ChevronRight
-            })
-            .size(px(13.0)),
-        )
+        .child(Icon::new(icon).size(px(13.0)))
         .on_click(handler)
+}
+
+fn status_icon_pill(icon: IconName, count: Option<usize>, bg: Hsla, fg: u32) -> Div {
+    let mut pill = div()
+        .flex_shrink_0()
+        .h(px(18.0))
+        .px(px(5.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(2.0))
+        .rounded(px(RADIUS_TAG))
+        .bg(bg)
+        .text_color(rgb(fg))
+        .text_size(px(10.0))
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .child(Icon::new(icon).size(px(10.5)));
+    if let Some(count) = count {
+        pill = pill.child(count.to_string());
+    }
+    pill
+}
+
+/// 本地仓库工作区状态图标标记（参考 SourceTree：⚠ 冲突 / ↑ 领先 / ↓ 落后 / + 暂存 / ✎ 修改 / ? 未跟踪 / ✓ 干净）。
+fn local_status_badges(node_id: &str, status: &RepoStatus) -> impl IntoElement {
+    let tooltip = status.tooltip_summary();
+    let mut group = div()
+        .id(ElementId::Name(format!("local-status:{node_id}").into()))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(3.0))
+        .flex_shrink_0();
+
+    if status.is_clean() {
+        group = group.child(status_icon_pill(
+            IconName::Check,
+            None,
+            rgba((SUCCESS << 8) | 0x1A).into(),
+            SUCCESS,
+        ));
+    } else {
+        if status.conflicts > 0 {
+            group = group.child(status_icon_pill(
+                IconName::TriangleAlert,
+                Some(status.conflicts),
+                rgb(DANGER_SOFT).into(),
+                DANGER,
+            ));
+        }
+        if status.ahead > 0 {
+            group = group.child(status_icon_pill(
+                IconName::ArrowUp,
+                Some(status.ahead),
+                rgba((PRIMARY << 8) | 0x1E).into(),
+                PRIMARY,
+            ));
+        }
+        if status.behind > 0 {
+            group = group.child(status_icon_pill(
+                IconName::ArrowDown,
+                Some(status.behind),
+                rgba((WARNING << 8) | 0x1E).into(),
+                WARNING,
+            ));
+        }
+        if status.staged > 0 {
+            group = group.child(status_icon_pill(
+                IconName::Plus,
+                Some(status.staged),
+                rgba((SUCCESS << 8) | 0x1E).into(),
+                SUCCESS,
+            ));
+        }
+        if status.modified > 0 {
+            group = group.child(status_icon_pill(
+                IconName::Pencil,
+                Some(status.modified),
+                rgba((WARNING << 8) | 0x1E).into(),
+                WARNING,
+            ));
+        }
+        if status.untracked > 0 {
+            group = group.child(status_icon_pill(
+                IconName::CircleQuestionMark,
+                Some(status.untracked),
+                rgb(SURFACE_CONTAINER_LOW).into(),
+                TEXT_SECONDARY,
+            ));
+        }
+    }
+
+    group.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
 }
 
 fn branch_color(branch: &str) -> u32 {

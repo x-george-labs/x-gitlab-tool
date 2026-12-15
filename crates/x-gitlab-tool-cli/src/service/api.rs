@@ -177,6 +177,25 @@ impl GitLabClient {
         })
     }
 
+    /// 仅列出租户可见的最上层 group（`top_level_only=true`，支持按页懒加载）。
+    pub async fn list_top_level_groups(
+        &self,
+        search: Option<&str>,
+        page: u32,
+        per_page: u32,
+        progress: &mut dyn ProgressSink,
+    ) -> Result<Page<Group>, ApiError> {
+        let url = top_level_groups_url(&self.base_url, search, page, per_page);
+        let (items, next_page, total_pages) = self
+            .request(Method::GET, url, ApiError::ParseGroups, progress)
+            .await?;
+        Ok(Page {
+            items,
+            next_page,
+            total_pages,
+        })
+    }
+
     /// 列出某个 group 的子 group。
     pub async fn list_subgroups(
         &self,
@@ -440,9 +459,31 @@ fn api_url(base: &str, path: &str, query: &[(&str, String)]) -> String {
 }
 
 pub fn groups_url(base: &str, search: Option<&str>, page: u32, per_page: u32) -> String {
+    groups_url_with_scope(base, false, search, page, per_page)
+}
+
+pub fn top_level_groups_url(
+    base: &str,
+    search: Option<&str>,
+    page: u32,
+    per_page: u32,
+) -> String {
+    groups_url_with_scope(base, true, search, page, per_page)
+}
+
+fn groups_url_with_scope(
+    base: &str,
+    top_level_only: bool,
+    search: Option<&str>,
+    page: u32,
+    per_page: u32,
+) -> String {
     let mut query: Vec<(&str, String)> = vec![
         ("all_available", "true".to_string()),
-        ("top_level_only", "false".to_string()),
+        (
+            "top_level_only",
+            if top_level_only { "true" } else { "false" }.to_string(),
+        ),
     ];
     if let Some(search) = search.filter(|value| !value.is_empty()) {
         query.push(("search", search.to_string()));
@@ -459,7 +500,7 @@ pub fn subgroups_url(
     page: u32,
     per_page: u32,
 ) -> String {
-    let mut query: Vec<(&str, String)> = Vec::new();
+    let mut query: Vec<(&str, String)> = vec![("all_available", "true".to_string())];
     if let Some(search) = search.filter(|value| !value.is_empty()) {
         query.push(("search", search.to_string()));
     }
@@ -677,8 +718,12 @@ mod tests {
             "https://g.example.com/api/v4/groups?all_available=true&top_level_only=false&search=vip+tools&page=2&per_page=50"
         );
         assert_eq!(
+            top_level_groups_url("https://g.example.com/", None, 1, 20),
+            "https://g.example.com/api/v4/groups?all_available=true&top_level_only=true&page=1&per_page=20"
+        );
+        assert_eq!(
             subgroups_url("https://g.example.com", 7, None, 1, 50),
-            "https://g.example.com/api/v4/groups/7/subgroups?page=1&per_page=50"
+            "https://g.example.com/api/v4/groups/7/subgroups?all_available=true&page=1&per_page=50"
         );
         assert_eq!(
             projects_url("https://g.example.com", 7, true, None, 1, 100),

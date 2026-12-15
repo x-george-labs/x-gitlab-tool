@@ -10,8 +10,49 @@ repository = "https://github.com/x-george-labs/x-gitlab-tool"
 publish = false
 
 [package.metadata.dist]
-# 发布到 GitHub Release 的 UI 版本
-dist = true
+# UI 由 .github/workflows/release.yml 的 build-ui-packages 单独打包（Windows/Linux 绿色包 + macOS DMG），
+# 不由 cargo-dist 生成裸二进制压缩包。
+dist = false
+
+[package.metadata.packager]
+# name / version / authors / description 自动继承自上方 [package]
+product-name = "x-gitlab-tool"
+identifier = "com.x-george-labs.x-gitlab-tool"
+publisher = "x-george"
+homepage = "https://github.com/x-george-labs/x-gitlab-tool"
+category = "DeveloperTool"
+license-file = "../../LICENSE"
+copyright = "Copyright (C) 2026 x-george"
+icons = [
+    "assets/icons/32x32.png",
+    "assets/icons/128x128.png",
+    "assets/icons/256x256.png",
+    "assets/icons/512x512.png",
+    "assets/icons/icon.icns",
+    "assets/icons/icon.ico",
+]
+# 不在此硬编码 out-dir / binaries-dir 到 ../../target/release，
+# 避免在设置 CARGO_TARGET_DIR / CARGO_BUILD_TARGET_DIR / CARGO_BUILD_TARGET 等环境变量时路径失效。
+# 推荐使用根目录 scripts/package-ui.py 打包：
+# - Windows 默认生成免安装绿色 .zip 包
+# - Linux 默认生成免安装绿色 .tar.gz 包（也可传 --formats appimage 生成单文件 AppImage）
+# - macOS 默认调用 cargo-packager 生成免安装 .dmg
+before-packaging-command = "cargo build --release -p x-gitlab-tool-ui"
+binaries = [
+    { path = "x-gitlab-tool-ui", main = true },
+]
+# 随发布包一同附带使用说明、BSL 授权说明与第三方声明文件（与 dist-workspace.toml 保持一致）
+resources = [
+    { src = "../../README.md", target = "README.md" },
+    { src = "../../LICENSE", target = "licenses/LICENSE" },
+    { src = "../../LICENSE-COMMERCIAL.md", target = "licenses/LICENSE-COMMERCIAL.md" },
+    { src = "../../LICENSING.md", target = "licenses/LICENSING.md" },
+    { src = "../../THIRD_PARTY_NOTICES.md", target = "licenses/THIRD_PARTY_NOTICES.md" },
+    { src = "../../THIRD_PARTY_LICENSES.md", target = "licenses/THIRD_PARTY_LICENSES.md" },
+]
+
+[package.metadata.packager.macos]
+minimum-system-version = "11.0"
 
 [dependencies]
 x-gitlab-tool = { workspace = true }
@@ -21,3 +62,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 thiserror = "2"
 shell-words = "1"
 chrono = "0.4"
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"

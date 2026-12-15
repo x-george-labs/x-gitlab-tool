@@ -15,6 +15,9 @@
 // See LICENSE, LICENSING.md, and LICENSE-COMMERCIAL.md for details.
 
 //! `ProgressSink` 的 GPUI 控制台实现：把进度事件转成控制台行。
+//!
+//! Debug 模式下输出完整请求与命令明细；Release 模式下仅输出执行结果与错误信息，
+//! 避免海量请求明细刷屏导致界面卡顿。
 
 use tokio::sync::mpsc::UnboundedSender;
 use x_gitlab_tool::service::progress::{
@@ -28,18 +31,31 @@ use crate::console::{ConsoleLine, ConsoleStream};
 pub struct ConsoleProgress {
     tx: UnboundedSender<ConsoleLine>,
     cancel: Option<CancelToken>,
+    /// 为 `true` 时输出 HTTP 请求与 git 命令明细（默认仅 Debug 模式开启）。
+    verbose: bool,
 }
 
 impl ConsoleProgress {
     pub fn new(tx: UnboundedSender<ConsoleLine>) -> Self {
-        Self { tx, cancel: None }
+        Self {
+            tx,
+            cancel: None,
+            verbose: cfg!(debug_assertions),
+        }
     }
 
     pub fn with_cancel(tx: UnboundedSender<ConsoleLine>, cancel: CancelToken) -> Self {
         Self {
             tx,
             cancel: Some(cancel),
+            verbose: cfg!(debug_assertions),
         }
+    }
+
+    #[cfg(test)]
+    pub fn with_verbose(mut self, verbose: bool) -> Self {
+        self.verbose = verbose;
+        self
     }
 
     fn cancelled(&self) -> bool {
@@ -69,32 +85,71 @@ impl ProgressSink for ConsoleProgress {
 
     fn emit(&mut self, event: ProgressEvent) {
         match event {
-            ProgressEvent::RequestStarted { url } => self.info(format!("→ 请求 {url}")),
-            ProgressEvent::HttpStatus { status } => self.info(format!("HTTP {status}")),
-            ProgressEvent::ResponseBody { body } => self.info(format!("响应: {body}")),
+            // 请求与执行过程明细：仅在 Debug 模式打印
+            ProgressEvent::RequestStarted { url } => {
+                if self.verbose {
+                    self.info(format!("→ 请求 {url}"));
+                }
+            }
+            ProgressEvent::HttpStatus { status } => {
+                if self.verbose {
+                    self.info(format!("HTTP {status}"));
+                }
+            }
+            ProgressEvent::ResponseBody { body } => {
+                if self.verbose {
+                    self.info(format!("响应: {body}"));
+                }
+            }
             ProgressEvent::CloneStarted { display_path, url } => {
-                self.info(format!("克隆 {display_path} <- {url}"))
+                if self.verbose {
+                    self.info(format!("克隆 {display_path} <- {url}"));
+                }
             }
             ProgressEvent::GitCommandStarted { args, cwd } => {
-                self.info(format!("git {} @ {}", args.join(" "), cwd.display()))
+                if self.verbose {
+                    self.info(format!("git {} @ {}", args.join(" "), cwd.display()));
+                }
             }
+            ProgressEvent::GitFinished { code, .. } => {
+                if self.verbose {
+                    self.info(format!("git 结束 (code {})", code.unwrap_or(-1)));
+                }
+            }
+            ProgressEvent::RepoCheck { path } => {
+                if self.verbose {
+                    self.info(format!("检查 {}", path.display()));
+                }
+            }
+            ProgressEvent::BranchCheck { branch } => {
+                if self.verbose {
+                    self.info(format!("切换分支 {branch}"));
+                }
+            }
+            ProgressEvent::ForkStarted { project, target } => {
+                if self.verbose {
+                    self.info(format!("fork {project} -> {target}"));
+                }
+            }
+            ProgressEvent::WebhookStarted { project } => {
+                if self.verbose {
+                    self.info(format!("配置 Webhook: {project}"));
+                }
+            }
+
+            // 执行结果与错误输出：Debug 与 Release 模式均保留
             ProgressEvent::GitStdout { line } => self.send(ConsoleStream::Stdout, line),
             ProgressEvent::GitStderr { line } => self.send(ConsoleStream::Stderr, line),
-            ProgressEvent::GitFinished { code, .. } => {
-                self.info(format!("git 结束 (code {})", code.unwrap_or(-1)))
-            }
             ProgressEvent::ExecRepoStarted { path } => {
                 self.info(format!("== {} ==", path.display()))
             }
             ProgressEvent::ExecRepoFinished { .. } => {}
-            ProgressEvent::RepoCheck { path } => self.info(format!("检查 {}", path.display())),
             ProgressEvent::NotGitRepo { path } => {
                 self.info(format!("跳过非 git 目录: {}", path.display()))
             }
             ProgressEvent::BranchMissing { repo, branch } => {
                 self.info(format!("{} 缺少分支 {branch}", repo.display()))
             }
-            ProgressEvent::BranchCheck { branch } => self.info(format!("切换分支 {branch}")),
             ProgressEvent::CommitIdentity { name, email } => self.info(format!(
                 "提交身份: {} <{}>",
                 name.unwrap_or_else(|| "-".to_string()),
@@ -104,17 +159,14 @@ impl ProgressSink for ConsoleProgress {
                 self.stderr(format!("读取目录项失败: {message}"))
             }
             ProgressEvent::Done { .. } => {}
-            ProgressEvent::ForkStarted { project, target } => {
-                self.info(format!("fork {project} -> {target}"))
-            }
             ProgressEvent::ForkFinished {
                 project, success, ..
-            } => self.info(format!(
-                "fork {project}: {}",
-                if success { "成功" } else { "失败" }
-            )),
-            ProgressEvent::WebhookStarted { project } => {
-                self.info(format!("配置 Webhook: {project}"))
+            } => {
+                if success {
+                    self.info(format!("fork {project}: 成功"));
+                } else {
+                    self.stderr(format!("fork {project}: 失败"));
+                }
             }
             ProgressEvent::WebhookFinished {
                 project,
@@ -169,5 +221,42 @@ mod tests {
         assert!(progress.is_cancelled());
         assert_eq!(rx.try_recv().unwrap().text, "before");
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn release_mode_suppresses_request_details_but_keeps_execution_results() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut progress = ConsoleProgress::new(tx).with_verbose(false);
+        progress.emit(ProgressEvent::RequestStarted {
+            url: "https://g.example.com/api/v4/groups".into(),
+        });
+        progress.emit(ProgressEvent::HttpStatus { status: 200 });
+        progress.emit(ProgressEvent::ResponseBody {
+            body: "[{\"id\":1}]".into(),
+        });
+        progress.emit(ProgressEvent::ForkStarted {
+            project: "org/api".into(),
+            target: "team".into(),
+        });
+        assert!(rx.try_recv().is_err());
+
+        progress.emit(ProgressEvent::ForkFinished {
+            project: "org/api".into(),
+            success: true,
+            code: Some(0),
+        });
+        assert_eq!(rx.try_recv().unwrap().text, "fork org/api: 成功");
+    }
+
+    #[test]
+    fn debug_mode_emits_request_details() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut progress = ConsoleProgress::new(tx).with_verbose(true);
+        progress.emit(ProgressEvent::RequestStarted {
+            url: "https://g.example.com/api/v4/groups".into(),
+        });
+        progress.emit(ProgressEvent::HttpStatus { status: 200 });
+        assert!(rx.try_recv().unwrap().text.contains("→ 请求"));
+        assert_eq!(rx.try_recv().unwrap().text, "HTTP 200");
     }
 }
