@@ -73,6 +73,14 @@ impl ConsoleProgress {
         self.send(ConsoleStream::Info, text);
     }
 
+    fn warning(&self, text: impl Into<String>) {
+        self.send(ConsoleStream::Warning, text);
+    }
+
+    fn success(&self, text: impl Into<String>) {
+        self.send(ConsoleStream::Success, text);
+    }
+
     fn stderr(&self, text: impl Into<String>) {
         self.send(ConsoleStream::Stderr, text);
     }
@@ -93,7 +101,13 @@ impl ProgressSink for ConsoleProgress {
             }
             ProgressEvent::HttpStatus { status } => {
                 if self.verbose {
-                    self.info(format!("HTTP {status}"));
+                    if (200..300).contains(&status) {
+                        self.success(format!("HTTP {status}"));
+                    } else if status >= 400 {
+                        self.stderr(format!("HTTP {status}"));
+                    } else {
+                        self.info(format!("HTTP {status}"));
+                    }
                 }
             }
             ProgressEvent::ResponseBody { body } => {
@@ -139,16 +153,24 @@ impl ProgressSink for ConsoleProgress {
 
             // 执行结果与错误输出：Debug 与 Release 模式均保留
             ProgressEvent::GitStdout { line } => self.send(ConsoleStream::Stdout, line),
-            ProgressEvent::GitStderr { line } => self.send(ConsoleStream::Stderr, line),
+            ProgressEvent::GitStderr { line } => {
+                // git 会把正常进度（如 Cloning into / From ... / Switched to branch）也输出到 stderr；
+                // 只有明确错误行标红，其余按普通输出展示，避免成功操作出现大面积红色误导。
+                if is_git_error_line(&line) {
+                    self.stderr(line);
+                } else {
+                    self.send(ConsoleStream::Stdout, line);
+                }
+            }
             ProgressEvent::ExecRepoStarted { path } => {
                 self.info(format!("== {} ==", path.display()))
             }
             ProgressEvent::ExecRepoFinished { .. } => {}
             ProgressEvent::NotGitRepo { path } => {
-                self.info(format!("跳过非 git 目录: {}", path.display()))
+                self.warning(format!("跳过非 git 目录: {}", path.display()))
             }
             ProgressEvent::BranchMissing { repo, branch } => {
-                self.info(format!("{} 缺少分支 {branch}", repo.display()))
+                self.warning(format!("{} 缺少分支 {branch}", repo.display()))
             }
             ProgressEvent::CommitIdentity { name, email } => self.info(format!(
                 "提交身份: {} <{}>",
@@ -163,9 +185,9 @@ impl ProgressSink for ConsoleProgress {
                 project, success, ..
             } => {
                 if success {
-                    self.info(format!("fork {project}: 成功"));
+                    self.success(format!("✓ Fork 成功: {project}"));
                 } else {
-                    self.stderr(format!("fork {project}: 失败"));
+                    self.stderr(format!("✗ Fork 失败: {project}"));
                 }
             }
             ProgressEvent::WebhookFinished {
@@ -174,12 +196,37 @@ impl ProgressSink for ConsoleProgress {
                 error,
             } => {
                 if success {
-                    self.info(format!("Webhook {project}: 成功"));
+                    self.success(format!("✓ Webhook 设置成功: {project}"));
                 } else {
                     self.stderr(format!(
-                        "Webhook {project}: {}",
+                        "✗ Webhook 设置失败: {project} - {}",
                         error.unwrap_or_else(|| "失败".to_string())
                     ));
+                }
+            }
+            ProgressEvent::ItemFinished {
+                action,
+                target,
+                detail,
+                success,
+                error,
+            } => {
+                let suffix = detail
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(|value| format!(" ({value})"))
+                    .unwrap_or_default();
+                if success {
+                    self.success(format!("✓ {action}成功: {target}{suffix}"));
+                } else {
+                    let reason = error
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .map(|value| format!(" - {value}"))
+                        .unwrap_or_default();
+                    self.stderr(format!("✗ {action}失败: {target}{suffix}{reason}"));
                 }
             }
         }
@@ -188,6 +235,21 @@ impl ProgressSink for ConsoleProgress {
     fn git_failure(&mut self, operation: GitOperation, kind: GitFailureKind, message: &str) {
         self.stderr(format!("git {operation:?} {kind:?} 失败: {message}"));
     }
+}
+
+/// 判断 git stderr 行是否为真正的错误信息（区分正常的进度提示）。
+fn is_git_error_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("fatal:")
+        || lower.starts_with("error:")
+        || lower.starts_with("aborting")
+        || lower.contains("conflict")
+        || lower.contains("permission denied")
+        || lower.contains("could not read from remote")
+        || lower.contains("authentication failed")
+        || lower.contains("non-fast-forward")
+        || lower.contains("[rejected]")
 }
 
 #[cfg(test)]
@@ -245,7 +307,55 @@ mod tests {
             success: true,
             code: Some(0),
         });
-        assert_eq!(rx.try_recv().unwrap().text, "fork org/api: 成功");
+        let line = rx.try_recv().unwrap();
+        assert_eq!(line.stream, ConsoleStream::Success);
+        assert_eq!(line.text, "✓ Fork 成功: org/api");
+    }
+
+    #[test]
+    fn item_finished_emits_green_success_and_red_failure() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut progress = ConsoleProgress::new(tx).with_verbose(false);
+        progress.emit(ProgressEvent::ItemFinished {
+            action: "更新",
+            target: "repo-a".into(),
+            detail: Some("main".into()),
+            success: true,
+            error: None,
+        });
+        progress.emit(ProgressEvent::ItemFinished {
+            action: "更新",
+            target: "repo-b".into(),
+            detail: Some("main".into()),
+            success: false,
+            error: Some("fatal: couldn't find remote ref main".into()),
+        });
+
+        let ok = rx.try_recv().unwrap();
+        assert_eq!(ok.stream, ConsoleStream::Success);
+        assert_eq!(ok.text, "✓ 更新成功: repo-a (main)");
+
+        let err = rx.try_recv().unwrap();
+        assert_eq!(err.stream, ConsoleStream::Stderr);
+        assert_eq!(
+            err.text,
+            "✗ 更新失败: repo-b (main) - fatal: couldn't find remote ref main"
+        );
+    }
+
+    #[test]
+    fn git_stderr_distinguishes_progress_from_errors() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut progress = ConsoleProgress::new(tx).with_verbose(false);
+        progress.emit(ProgressEvent::GitStderr {
+            line: "From https://gitlab.example.com/org/repo".into(),
+        });
+        progress.emit(ProgressEvent::GitStderr {
+            line: "fatal: Authentication failed".into(),
+        });
+
+        assert_eq!(rx.try_recv().unwrap().stream, ConsoleStream::Stdout);
+        assert_eq!(rx.try_recv().unwrap().stream, ConsoleStream::Stderr);
     }
 
     #[test]

@@ -43,6 +43,11 @@ CREATE TABLE IF NOT EXISTS app_settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS local_dir_history (
+    id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    path TEXT NOT NULL UNIQUE
+);
 "#;
 
 const ACTIVE_KEY: &str = "active_profile_id";
@@ -222,6 +227,55 @@ impl ProfileStore {
     pub fn set_active_profile_id(&self, id: Option<i64>) -> Result<(), DbError> {
         let conn = self.lock()?;
         set_active_with_conn(&conn, id)
+    }
+
+    /// 列出所有打开过的本地历史目录（按最近打开倒序）。
+    pub fn list_local_dirs(&self) -> Result<Vec<PathBuf>, DbError> {
+        let conn = self.lock()?;
+        let mut statement = conn
+            .prepare("SELECT path FROM local_dir_history ORDER BY id DESC")
+            .map_err(DbError::Query)?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(DbError::Query)?;
+        let mut dirs = Vec::new();
+        for row in rows {
+            let path = row.map_err(DbError::Query)?;
+            if !path.trim().is_empty() {
+                dirs.push(PathBuf::from(path));
+            }
+        }
+        Ok(dirs)
+    }
+
+    /// 记录一次本地目录打开（若已存在则提升至列表最前）。
+    pub fn record_local_dir(&self, path: &Path) -> Result<(), DbError> {
+        let normalized = path.to_string_lossy().trim().to_string();
+        if normalized.is_empty() {
+            return Err(DbError::Invalid("local dir path is empty".to_string()));
+        }
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT OR REPLACE INTO local_dir_history (path) VALUES (?1)",
+            params![normalized],
+        )
+        .map_err(DbError::Query)?;
+        Ok(())
+    }
+
+    /// 删除单条本地历史目录记录。
+    pub fn delete_local_dir(&self, path: &Path) -> Result<(), DbError> {
+        let normalized = path.to_string_lossy().trim().to_string();
+        if normalized.is_empty() {
+            return Ok(());
+        }
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM local_dir_history WHERE path = ?1",
+            params![normalized],
+        )
+        .map_err(DbError::Query)?;
+        Ok(())
     }
 }
 
@@ -464,5 +518,39 @@ mod tests {
         let rendered = format!("{profile:?}");
         assert!(!rendered.contains("token"), "{rendered}");
         assert!(rendered.contains("<redacted>"), "{rendered}");
+    }
+
+    #[test]
+    fn local_dir_history_records_deduplicates_orders_and_deletes() {
+        let store = ProfileStore::open_in_memory().unwrap();
+        let dir_a = PathBuf::from("/tmp/repo-a");
+        let dir_b = PathBuf::from("/tmp/repo-b");
+        let dir_c = PathBuf::from("/tmp/repo-c");
+
+        assert!(store.list_local_dirs().unwrap().is_empty());
+
+        store.record_local_dir(&dir_a).unwrap();
+        store.record_local_dir(&dir_b).unwrap();
+        store.record_local_dir(&dir_c).unwrap();
+        assert_eq!(
+            store.list_local_dirs().unwrap(),
+            vec![dir_c.clone(), dir_b.clone(), dir_a.clone()]
+        );
+
+        // 重新打开已存在目录时应去重并置顶
+        store.record_local_dir(&dir_a).unwrap();
+        assert_eq!(
+            store.list_local_dirs().unwrap(),
+            vec![dir_a.clone(), dir_c.clone(), dir_b.clone()]
+        );
+
+        // 支持逐个删除
+        store.delete_local_dir(&dir_c).unwrap();
+        assert_eq!(
+            store.list_local_dirs().unwrap(),
+            vec![dir_a.clone(), dir_b.clone()]
+        );
+        store.delete_local_dir(&dir_a).unwrap();
+        assert_eq!(store.list_local_dirs().unwrap(), vec![dir_b]);
     }
 }

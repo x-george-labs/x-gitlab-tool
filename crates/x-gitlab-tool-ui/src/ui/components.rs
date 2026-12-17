@@ -83,10 +83,14 @@ pub const LOG_BORDER: u32 = 0xE7E7F0;
 pub const LOG_TEXT: u32 = 0x3A3B47;
 pub const LOG_TIME: u32 = 0x8B8B9E;
 pub const LOG_CYAN: u32 = 0x3B5BDB;
+pub const LOG_YELLOW: u32 = WARNING;
 pub const LOG_GREEN: u32 = 0x2F9E6E;
 pub const LOG_RED: u32 = 0xC0392B;
 pub const LOG_LINK: u32 = 0x4F5BD5;
 pub const LOG_BG: u32 = LOG_SURFACE;
+pub const LOG_MATCH_BG: u32 = 0xFEF08A;
+pub const LOG_MATCH_ACTIVE_BG: u32 = 0xF59E0B;
+pub const LOG_MATCH_ACTIVE_ROW_BG: u32 = 0xFFFBEB;
 
 #[derive(Clone, Copy)]
 pub enum EpButtonKind {

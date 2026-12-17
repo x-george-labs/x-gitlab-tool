@@ -1,12 +1,42 @@
-# x-gitlab-tool 使用说明
+# x-gitlab-tool
 
-`x-gitlab-tool` 用于批量管理 GitLab 项目组下的 Git 仓库，支持：
+> 一站式 GitLab 多仓库批量管理工具，同时提供 **命令行（CLI）** 与 **桌面端（GPUI）**。
 
-- `init`：按项目组批量克隆仓库
-- `pull`：批量拉取指定分支
-- `checkout`：批量切换分支
+`x-gitlab-tool` 用于批量管理 GitLab 项目组下的 Git 仓库：按项目组批量克隆、批量拉取与切换分支、批量执行 Git 命令；桌面端还支持可视化勾选仓库、批量 Fork 到新仓库、批量设置 Webhook 以及批量修改本地仓库提交身份。配置文件按 `[分组名]` 区分工作与个人身份，通过 `-p/--profile` 或界面 Profile 一键切换。
 
-配置文件支持按 `[分组名]` 划分工作和个人身份，通过 `-p/--profile` 一键切换。
+## 功能特性
+
+| 能力 | 命令行 | 桌面端（GPUI） |
+| --- | --- | --- |
+| 多身份 Profile 管理 | `-p/--profile` 切换分组 | 账号列表、新增/编辑/删除 Profile，本地保存 Token |
+| 按项目组批量克隆 | `init -g <组ID>` | 远端仓库树勾选项目 → 拉取到本地 |
+| 批量 Fork 新仓库 | — | 远端仓库 → fork 到新仓库 |
+| 批量设置 Webhook | — | 远端仓库 → 设置 Webhook（事件、Secret、SSL 校验） |
+| 本地批量更新 / 切换分支 | `pull` / `checkout` | 本地仓库 → 更新 / 切换分支 |
+| 批量修改提交人 | 克隆时通过配置写入提交身份 | 本地仓库 → 修改提交人 |
+| 批量执行 Git 命令 | `exec` | 本地仓库 → 自定义指令（带二次确认） |
+| 流式执行日志 | 终端输出 | 实时日志、搜索、折行、复制、清空、运行中停止 |
+
+支持平台：Windows x64、macOS（Intel / Apple Silicon）、Linux（x86_64 / aarch64）。
+
+## 界面预览
+
+| 远端仓库操作 | 本地仓库操作 |
+| --- | --- |
+| ![远端仓库操作](docs/assets/remote-clone.png) | ![本地仓库操作](docs/assets/local-update.png) |
+
+## 目录
+
+- [仓库结构](#仓库结构)
+- [桌面端 UI 使用说明](#桌面端-ui-使用说明)
+- [一、安装](#一安装)
+- [二、配置](#二配置)
+- [三、命令与参数](#三命令与参数)
+- [四、推荐使用流程](#四推荐使用流程)
+- [五、安全建议](#五安全建议)
+- [六、常见问题](#六常见问题)
+- [隐私与远端策略](#隐私与远端策略)
+- [授权许可](#授权许可)
 
 ## 仓库结构
 
@@ -17,7 +47,7 @@
 
 GitHub Release 会同时打包 CLI 版本与 UI 版本两个压缩包。
 
-## 桌面端 UI（GPUI）
+## 桌面端 UI 使用说明
 
 桌面端复用同一套核心库，提供 Profile 管理、远端 GitLab 树、本地仓库树、操作区与流式控制台。
 
@@ -27,53 +57,71 @@ cargo run -p x-gitlab-tool-ui
 
 ### 1. Profile 管理
 
-![Profile 管理](docs/assets/x-gitlab-tool-profile.png)
+![Profile 管理](docs/assets/profile-new.png)
 
 首次使用先在 Profile 管理页配置 GitLab 账号：
 
 1. 点击右上角“新增 Profile”。
 2. 填写名称、仓库地址（例如 `https://gitlab.example.com`）、AuthKey、提交人和邮箱。
-   AuthKey 使用 Personal Access Token，建议至少具备 `api` 或 `read_api` 权限。
+   AuthKey 使用 Personal Access Token，建议至少具备 `api` 或 `read_api` 权限（Fork、Webhook 等写操作需要 `api`）。
 3. 选择克隆协议：`SSH` 或 `HTTP`。
 4. 保存后账号会出现在“账号列表”，当前账号带有“当前”标记，可点击右侧图标编辑或删除。
 5. 点击左上角“返回”按钮回到主界面；也可以点击右上角头像返回。
+
+编辑已有账号：
+
+![编辑 Profile](docs/assets/profile-edit.png)
 
 Token 仅保存在本地 SQLite 数据库 `~/.x-gitlab-tool/x-gitlab-tool.db`，不会上传到任何服务器。
 
 ### 2. 远端仓库操作
 
-![远端仓库操作](docs/assets/x-gitlab-tool-remote.png)
+![远端仓库操作](docs/assets/remote-clone.png)
 
 1. 在顶部切换到“远端仓库”，并按需选择 `SSH` 或 `HTTP` 克隆协议。
 2. 左侧“项目列表”：
    - 顶部显示当前 GitLab group 地址、项目数量和刷新按钮。
-   - 使用搜索框过滤项目，展开 group 后勾选需要操作的仓库。
+   - 使用搜索框过滤项目，展开 group 后勾选需要操作的仓库；支持进入子组和“返回上层”。
    - 私有项目会显示“私有”标记，底部显示已选项目数。
 3. 右侧“选择操作”支持：
-   - **拉取到本地**：选择目标目录和默认分支；分支留空或填 `*` 时使用项目默认分支；提交人和邮箱来自当前 Profile。
-   - **Fork到新仓库**：填写目标 group 路径后批量 Fork。
-   - **设置Webhook**：填写 Webhook 地址、Secret，选择触发事件和 SSL 校验。
+   - **拉取到本地**：选择目标目录和默认分支；目标地址支持绝对路径，目录不存在时自动创建；分支留空或填 `*` 时使用项目默认分支；提交人和邮箱来自当前 Profile。
+   - **Fork 到新仓库（界面显示 `fork到新仓库`）**：
+
+     ![Fork 到新仓库](docs/assets/remote-fork.png)
+
+     填写目标 group 路径（例如 `group/subgroup`）后批量 Fork。
+   - **设置 Webhook**：
+
+     ![设置 Webhook](docs/assets/remote-set-webhook.png)
+
+     填写 Webhook 地址、Secret（可选，用于验证请求的签名密钥），选择触发事件（Push、Tag、Merge Request、Issues、Note、Pipeline、Job、Wiki、Release）和是否启用 SSL 校验。
 4. 勾选项目并填写必填项后点击“开始执行”。执行中按钮会变为“停止”，按钮左侧显示运行标记，可随时中断；完成后结果会汇总到底部日志。
 5. 左侧刷新按钮只刷新项目列表，不会刷新整个窗口。
+6. 操作卡片右上角的提示图标会显示当前操作所需的 Token 权限。
 
 ### 3. 本地仓库操作
 
-![本地仓库操作](docs/assets/x-gitlab-tool-local.png)
+![本地仓库操作](docs/assets/local-update.png)
 
 1. 在顶部切换到“本地仓库”。
 2. 输入本地根目录，或点击“选择目录”选择目录；扫描完成后左侧显示仓库树。
 3. 左侧会显示仓库、当前分支和勾选状态；切换到“修改提交人”时，还会显示每个仓库当前的提交人 username。
 4. 右侧“选择操作”支持：
-   - **更新**：批量 checkout/pull 指定分支，`*` 表示仓库默认分支。
+   - **更新**：批量 checkout/pull 指定分支，支持多个分支用逗号分隔，`*` 表示仓库默认分支。
    - **切换分支**：批量切换到指定分支。
-   - **修改提交人**：批量修改选中仓库的 `git user.name`；邮箱可选，留空则只修改提交人。执行完成后左侧 username 会自动刷新。
+   - **修改提交人**：
+
+     ![修改提交人](docs/assets/local-change-author.png)
+
+     批量修改选中仓库的 `git user.name`；邮箱可选，留空则只修改提交人。执行完成后左侧 username 会自动刷新。
    - **自定义指令**：输入 git 参数，执行前会弹出二次确认；命令不经过 shell。
 5. 本地操作同样支持运行中停止，执行日志实时输出在底部控制台。
 
 ### 4. 执行日志
 
-- 底部控制台显示 API/git 实时输出，最多保留 5000 行。
-- 支持“复制”和“清空”日志。
+- 底部控制台显示 API/git 实时输出，带时间戳，最多保留 5000 行，不同操作之间以分隔线区分。
+- 支持日志搜索（回车确认，上一条/下一条跳转）、折行切换、复制和清空日志。
+- 日志内容过大时，复制会自动改为导出 `.txt` 文件。
 - 操作运行中可点击“停止”中断；停止后按钮和任务标记会恢复，控制台提示“操作已停止”。
 
 已知限制（后续迭代）：远端分页“加载更多”暂以刷新第一页代替；未展开或未加载的 group 子树不会递归执行；自定义指令不经过 shell。
@@ -82,18 +130,27 @@ Token 仅保存在本地 SQLite 数据库 `~/.x-gitlab-tool/x-gitlab-tool.db`，
 
 ### 方式 1：下载发布包
 
-从 GitHub Releases 下载对应平台的压缩包，解压后直接运行 `x-gitlab-tool`。
+从 GitHub Releases 下载对应平台的压缩包，解压后直接运行。
+
+- **CLI 版本**：`x-gitlab-tool`（Windows 为 `.exe`），支持 Windows x64、macOS Intel/Apple Silicon、Linux x86_64/aarch64。
+- **UI 版本**：桌面端绿色包（Windows x64、Linux x86_64/aarch64）与 macOS `.dmg`（Intel/Apple Silicon）。
+- Release 资源附带 SHA256 校验文件，可先校验再运行。
 
 ### 方式 2：从源码构建
 
 ```bash
-cargo build --release
+# 构建 CLI
+cargo build --release -p x-gitlab-tool-cli
+
+# 构建桌面端 UI
+cargo build --release -p x-gitlab-tool-ui
 ```
 
 构建产物：
 
-- macOS / Linux：`target/release/x-gitlab-tool`
-- Windows：`target\release\x-gitlab-tool.exe`
+- CLI（macOS / Linux）：`target/release/x-gitlab-tool`
+- CLI（Windows）：`target\release\x-gitlab-tool.exe`
+- UI：`target/release/x-gitlab-tool-ui`（Windows 为 `x-gitlab-tool-ui.exe`）
 
 ## 二、配置
 
@@ -241,18 +298,18 @@ SSH 密钥用于克隆代码，访问令牌用于调用 GitLab API。
 
 1. 打开 `https://<你的 GitLab 地址>/-/user_settings/personal_access_tokens`
 2. 点击“添加新令牌”
-3. 至少勾选 `read_api` 权限
+3. 至少勾选 `read_api` 权限；使用 Fork、Webhook 等功能需勾选 `api`
 4. 创建后立即复制令牌
 
 > 令牌只在创建后显示一次，刷新页面后无法再次复制。
 
-![添加新令牌](docs/assets/api_token.png)
+![添加新令牌](docs/assets/gitlab-api-token.png)
 
 ### 8. 获取项目组 ID
 
-进入目标项目组页面，复制项目组 ID：
+进入目标项目组页面，打开右上角菜单，复制 Group ID：
 
-![复制项目组ID](docs/assets/group_id.png)
+![复制项目组 ID](docs/assets/gitlab-group-id.png)
 
 > 组 ID 只用于 `init`，每次克隆不同项目组时通过 `-g` 传入；
 > `pull` 和 `checkout` 只操作本地目录，不需要组 ID。
@@ -366,7 +423,7 @@ x-gitlab-tool exec -d ~/code --all -- branch -a
 ## 四、推荐使用流程
 
 1. 使用默认 SSH 克隆时，按“二、6”配置 GitLab SSH 密钥；使用 HTTP(S) 克隆时，先配置 git 凭据助手。
-2. 在 `~/.x-gitlab-tool-env` 中配置好 `work` 和 `personal` 两个分组。
+2. 在 `~/.x-gitlab-tool-env` 中配置好 `work` 和 `personal` 两个分组；桌面端则在 Profile 管理页添加对应账号。
 3. 克隆公司项目：
 
    ```bash
@@ -393,10 +450,11 @@ x-gitlab-tool exec -d ~/code --all -- branch -a
 
 ## 五、安全建议
 
-- 令牌只授予完成工作所需的权限，通常 `read_api` 足够。
+- 令牌只授予完成工作所需的权限，通常 `read_api` 足够；使用 Fork、Webhook 时再授予 `api`。
 - 配置文件权限建议设置为 `600`，不要提交到 Git 仓库。
 - 优先使用配置文件，不要在命令行使用 `-k`，避免令牌出现在 shell 历史和进程列表中。
 - 定期在 GitLab 中撤销不再使用的令牌。
+- 桌面端 Token 仅保存在本地数据库 `~/.x-gitlab-tool/x-gitlab-tool.db`，请勿将该文件提交或分享给他人。
 
 ## 六、常见问题
 
@@ -432,8 +490,12 @@ ssh -T git@example.com
 提交身份只在 `git clone` 成功后写入。如果目标目录中已经存在同名仓库，`git clone`
 会失败，此时不会覆盖该仓库已有的 `user.name` / `user.email` 配置。
 
+### 4. Fork 或设置 Webhook 提示权限不足
 
-### 4. macOS 提示“无法验证开发者”
+这两项操作需要读写权限的访问令牌，请确认 Personal Access Token 已勾选 `api` 权限。
+仅需克隆和读取项目列表时，`read_api` 即可。
+
+### 5. macOS 提示“无法验证开发者”
 
 macOS 首次运行从网络下载且未签名的 `x-gitlab-tool` 时，会提示“Apple 无法验证
 ‘x-gitlab-tool’是否包含恶意软件”。这是 Gatekeeper 的安全拦截，并不代表程序一定有问题。
@@ -444,9 +506,9 @@ macOS 首次运行从网络下载且未签名的 `x-gitlab-tool` 时，会提示
    “Open Anyway”），按提示输入登录密码或使用触控 ID。
 4. 在再次弹出的确认框中选择“仍要打开”，之后即可正常运行。
 
-  ![在隐私与安全性中允许运行](docs/assets/macos_blocked.png)
+  ![在隐私与安全性中允许运行](docs/assets/macos-blocked.png)
 
-  ![确认打开](docs/assets/macos_open-anyway.png)
+  ![确认打开](docs/assets/macos-open-anyway.png)
 
 > 只应从本项目的 GitHub Releases 下载程序。如果页面中没有“仍要打开”，
 > 请确认下载后至少启动过一次，再重新打开“隐私与安全性”页面查看。
@@ -457,19 +519,6 @@ macOS 首次运行从网络下载且未签名的 `x-gitlab-tool` 时，会提示
 ## 隐私与远端策略
 
 - `docs/assets/` 是 README 的依赖资源，已脱敏，**通过快照脚本公开到 GitHub**。
-- `docs/ai/` 是项目通用的 AI 文档目录，统一存放所有 AI 中间产物（`plans/` 计划文档、`specs/` 规格设计、`impl/` 实施文档等，规范见 `docs/ai/README.md`）：**仅允许在 `dev` 分支提交并推送到局域网/内部 Git，`main` 分支不允许包含 `docs/ai/`（需在 `main` 的 `.gitignore` 中忽略 `/docs/ai/`），也不公开到 GitHub**。
-- 仓库内置 `core.hooksPath=.githooks` 的 `pre-commit` 与 `pre-push` 钩子：
-  - 在 `main` 分支提交或推送 `docs/ai/` 时会被自动拦截；
-  - 向 GitHub 直接推送包含 `docs/` 的提交也会被拒绝（历史中可能仍有旧截图，因此 GitHub 发布只能走快照脚本）。
-  新克隆后请执行一次：
-  ```bash
-  git config core.hooksPath .githooks
-  ```
-- 如需把代码发布到 github，请使用快照脚本（保留 `docs/assets/`，剔除 `docs/ai/` 等其余 `docs/` 目录，并自动在快照 `.gitignore` 中写入 `/docs/ai/`，不携带本地历史）：
-  ```bash
-  git remote add github git@github.com:<org>/<repo>.git
-  scripts/publish-github.sh github main
-  ```
 - 请勿把真实令牌、`.x-gitlab-tool-env`、数据库或日志提交到仓库；以上敏感文件已加入 `.gitignore`。
 
 ## 授权许可

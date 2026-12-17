@@ -18,6 +18,7 @@
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use chrono::Local;
@@ -117,12 +118,20 @@ pub fn write_lines_to_file(path: &Path, lines: &[ConsoleLine]) -> std::io::Resul
     writer.flush()
 }
 
-/// 控制台行的来源。
+/// 控制台行的语义级别/来源。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConsoleStream {
+    /// 普通命令标准输出（深灰正文色）。
     Stdout,
+    /// 执行失败 / 错误提示（红色）。
     Stderr,
+    /// 普通关键信息（蓝色）。
     Info,
+    /// 提醒 / 警告类关键信息（黄色）。
+    Warning,
+    /// 执行成功提示（绿色）。
+    Success,
+    /// 两次操作日志之间的分隔线。
     Separator,
 }
 
@@ -149,6 +158,14 @@ impl ConsoleLine {
 
     pub fn info(text: impl Into<String>) -> Self {
         Self::new(ConsoleStream::Info, text)
+    }
+
+    pub fn warning(text: impl Into<String>) -> Self {
+        Self::new(ConsoleStream::Warning, text)
+    }
+
+    pub fn success(text: impl Into<String>) -> Self {
+        Self::new(ConsoleStream::Success, text)
     }
 
     pub fn stdout(text: impl Into<String>) -> Self {
@@ -185,6 +202,72 @@ impl ConsoleLine {
     }
 }
 
+/// 控制台搜索命中的位置：所在行下标与格式化文本中的 UTF-8 字节范围。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsoleSearchMatch {
+    pub line_index: usize,
+    pub byte_range: Range<usize>,
+}
+
+/// 估算等宽字体下的显示列宽（ASCII 计 1 列，中日韩/全角字符计 2 列），
+/// 用于非折行模式横向精准定位与超长折行子行定位。
+pub fn display_columns(text: &str) -> usize {
+    text.chars()
+        .map(|ch| {
+            let code = ch as u32;
+            let wide = (0x1100..=0x115F).contains(&code)
+                || (0x2E80..=0xA4CF).contains(&code)
+                || (0xAC00..=0xD7A3).contains(&code)
+                || (0xF900..=0xFAFF).contains(&code)
+                || (0xFE10..=0xFE6F).contains(&code)
+                || (0xFF00..=0xFF60).contains(&code)
+                || (0xFFE0..=0xFFE6).contains(&code)
+                || (0x20000..=0x3FFFD).contains(&code);
+            if wide { 2 } else { 1 }
+        })
+        .sum()
+}
+
+/// 在 `text` 中按不区分大小写的方式查找所有非重叠匹配，返回原始 `text` 中合法的 UTF-8 字节范围。
+pub fn find_match_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() || text.is_empty() {
+        return Vec::new();
+    }
+    let needle: Vec<char> = trimmed.chars().flat_map(char::to_lowercase).collect();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut lowered: Vec<(char, usize, usize)> = Vec::with_capacity(text.len());
+    for (byte_start, ch) in text.char_indices() {
+        let byte_end = byte_start + ch.len_utf8();
+        for lower in ch.to_lowercase() {
+            lowered.push((lower, byte_start, byte_end));
+        }
+    }
+    if lowered.len() < needle.len() {
+        return Vec::new();
+    }
+    let mut ranges = Vec::new();
+    let mut idx = 0;
+    let limit = lowered.len() - needle.len();
+    while idx <= limit {
+        let matched = needle
+            .iter()
+            .enumerate()
+            .all(|(offset, ch)| lowered[idx + offset].0 == *ch);
+        if matched {
+            let start = lowered[idx].1;
+            let end = lowered[idx + needle.len() - 1].2;
+            ranges.push(start..end);
+            idx += needle.len();
+        } else {
+            idx += 1;
+        }
+    }
+    ranges
+}
+
 /// 控制台缓冲区，超过上限时丢弃最早的行。
 #[derive(Debug, Default)]
 pub struct ConsoleBuffer {
@@ -216,6 +299,28 @@ impl ConsoleBuffer {
 
     pub fn lines(&self) -> &[ConsoleLine] {
         &self.lines
+    }
+
+    /// 按关键词（不区分大小写）查找所有命中位置（含行下标与行内字节范围），跳过分隔线。
+    pub fn search_matches(&self, query: &str) -> Vec<ConsoleSearchMatch> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        let mut matches = Vec::new();
+        for (line_index, line) in self.lines.iter().enumerate() {
+            if line.stream == ConsoleStream::Separator {
+                continue;
+            }
+            let formatted = line.formatted();
+            for byte_range in find_match_ranges(&formatted, trimmed) {
+                matches.push(ConsoleSearchMatch {
+                    line_index,
+                    byte_range,
+                });
+            }
+        }
+        matches
     }
 
     /// 计算所有日志格式化后的总字节数（零内存分配）。
@@ -344,5 +449,38 @@ mod tests {
         let written = std::fs::read_to_string(&path).unwrap();
         assert_eq!(written, expected);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_matches_finds_multiple_occurrences_case_insensitively_and_skips_separators() {
+        let mut buffer = ConsoleBuffer::default();
+        buffer.push(ConsoleLine::info("开始执行: 更新"));
+        buffer.push(ConsoleLine::success("✓ 更新成功: repo-A -> REPO-a (main)"));
+        buffer.push(ConsoleLine::stderr("✗ 更新失败: repo-B (main) - timeout"));
+        buffer.push_operation_separator();
+        buffer.push(ConsoleLine::warning("操作完成: 成功 1 / 失败 1"));
+
+        assert!(buffer.search_matches("").is_empty());
+        assert!(buffer.search_matches("   ").is_empty());
+
+        let repo_a = buffer.search_matches("REPO-a");
+        assert_eq!(repo_a.len(), 2);
+        assert_eq!(repo_a[0].line_index, 1);
+        assert_eq!(repo_a[1].line_index, 1);
+        let line1 = buffer.lines()[1].formatted();
+        assert_eq!(&line1[repo_a[0].byte_range.clone()], "repo-A");
+        assert_eq!(&line1[repo_a[1].byte_range.clone()], "REPO-a");
+
+        let failed = buffer.search_matches("失败");
+        assert_eq!(failed.len(), 2);
+        assert_eq!(failed[0].line_index, 2);
+        assert_eq!(failed[1].line_index, 4);
+    }
+
+    #[test]
+    fn display_columns_counts_ascii_and_cjk_widths() {
+        assert_eq!(display_columns("abc"), 3);
+        assert_eq!(display_columns("中文"), 4);
+        assert_eq!(display_columns("a中b文"), 6);
     }
 }

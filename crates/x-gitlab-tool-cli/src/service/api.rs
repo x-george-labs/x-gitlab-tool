@@ -112,14 +112,33 @@ pub struct GitLabClient {
 
 impl GitLabClient {
     /// 创建客户端。`base_url` 与 `token` 在构造时保存，后续请求复用同一份值。
+    ///
+    /// 自定义重定向策略：禁止跨站重定向及 `https -> http` 降级重定向，避免 `reqwest`
+    /// 将自定义请求头 `PRIVATE-TOKEN` 透传到第三方主机或明文 HTTP。
     pub fn new(base_url: impl Into<String>, token: impl Into<String>) -> Result<Self, ApiError> {
+        let base_url = base_url.into();
+        let allowed_base = reqwest::Url::parse(base_url.trim()).ok();
+        let redirect_policy = reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() >= 10 {
+                return attempt.error("too many redirects");
+            }
+            let Some(base) = allowed_base.as_ref() else {
+                return attempt.stop();
+            };
+            if is_safe_token_redirect(base, attempt.url()) {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        });
         // 显式构建客户端，把 TLS/代理等初始化失败转成带上下文的错误，
         // 而不是在第一次请求时才暴露。
         let http = reqwest::Client::builder()
+            .redirect(redirect_policy)
             .build()
             .map_err(ApiError::ClientBuild)?;
         Ok(Self {
-            base_url: base_url.into(),
+            base_url,
             token: token.into(),
             http,
         })
@@ -407,6 +426,25 @@ impl GitLabClient {
         let value: T = serde_json::from_str(&body).map_err(on_parse)?;
         Ok((value, next_page, total_pages))
     }
+}
+
+/// 判断携带 `PRIVATE-TOKEN` 的 API 请求是否允许跟随重定向到 `target`。
+///
+/// 仅允许同源重定向（scheme、host、有效端口一致），或同主机从 `http:80` 升级到 `https:443`；
+/// 任何跨主机、跨端口或 `https -> http` 降级均拒绝跟随，防止将 `PRIVATE-TOKEN` 发送给第三方。
+fn is_safe_token_redirect(base: &reqwest::Url, target: &reqwest::Url) -> bool {
+    if target.scheme() != "http" && target.scheme() != "https" {
+        return false;
+    }
+    if base.origin() == target.origin() {
+        return true;
+    }
+    base.scheme() == "http"
+        && target.scheme() == "https"
+        && base.port_or_known_default() == Some(80)
+        && target.port_or_known_default() == Some(443)
+        && base.host() == target.host()
+        && base.host().is_some()
 }
 
 /// 把 GitLab 错误响应（`message`/`error`）转成可读错误。
@@ -753,5 +791,92 @@ mod tests {
         let groups: Vec<Group> = parse_page_body(body).unwrap();
         assert_eq!(groups[0].full_path, "vip/tools");
         assert_eq!(groups[0].parent_id, Some(3));
+    }
+
+    #[test]
+    fn token_redirect_policy_blocks_cross_origin_and_downgrade() {
+        let https_base = reqwest::Url::parse("https://gitlab.example.com").unwrap();
+        assert!(is_safe_token_redirect(
+            &https_base,
+            &reqwest::Url::parse("https://gitlab.example.com/api/v4/projects").unwrap()
+        ));
+        assert!(is_safe_token_redirect(
+            &https_base,
+            &reqwest::Url::parse("https://GITLAB.EXAMPLE.COM:443/api/v4/projects").unwrap()
+        ));
+        // 禁止跨主机、不同端口及 https -> http 降级
+        assert!(!is_safe_token_redirect(
+            &https_base,
+            &reqwest::Url::parse("https://evil.example.com/api/v4/projects").unwrap()
+        ));
+        assert!(!is_safe_token_redirect(
+            &https_base,
+            &reqwest::Url::parse("http://gitlab.example.com/api/v4/projects").unwrap()
+        ));
+        assert!(!is_safe_token_redirect(
+            &https_base,
+            &reqwest::Url::parse("https://gitlab.example.com:8443/api/v4/projects").unwrap()
+        ));
+
+        // 同主机 http:80 -> https:443 允许升级，但跨主机或非默认端口拒绝
+        let http_base = reqwest::Url::parse("http://gitlab.example.com").unwrap();
+        assert!(is_safe_token_redirect(
+            &http_base,
+            &reqwest::Url::parse("https://gitlab.example.com/api/v4/projects").unwrap()
+        ));
+        assert!(!is_safe_token_redirect(
+            &http_base,
+            &reqwest::Url::parse("https://other.example.com/api/v4/projects").unwrap()
+        ));
+        let custom_port_base = reqwest::Url::parse("http://127.0.0.1:8080").unwrap();
+        assert!(!is_safe_token_redirect(
+            &custom_port_base,
+            &reqwest::Url::parse("https://127.0.0.1/api/v4/projects").unwrap()
+        ));
+    }
+
+    #[tokio::test]
+    async fn api_client_does_not_forward_private_token_to_cross_origin_redirect() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{Arc, Mutex};
+        use std::thread;
+
+        let third_party = TcpListener::bind("127.0.0.1:0").unwrap();
+        let third_party_port = third_party.local_addr().unwrap().port();
+        let third_party_hit = Arc::new(Mutex::new(false));
+        let hit_flag = Arc::clone(&third_party_hit);
+        third_party.set_nonblocking(true).unwrap();
+
+        let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin_port = origin.local_addr().unwrap().port();
+
+        let origin_handle = thread::spawn(move || {
+            let (mut stream, _) = origin.accept().unwrap();
+            let mut buf = [0_u8; 1024];
+            let _ = stream.read(&mut buf);
+            let resp = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{third_party_port}/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        });
+
+        let client = GitLabClient::new(
+            format!("http://127.0.0.1:{origin_port}"),
+            "glpat-do-not-leak",
+        )
+        .unwrap();
+        let mut progress = crate::service::progress::NoopProgress;
+        let result = client.list_groups(None, 1, 10, &mut progress).await;
+        assert!(result.is_err());
+
+        origin_handle.join().unwrap();
+        if third_party.accept().is_ok() {
+            *hit_flag.lock().unwrap() = true;
+        }
+        assert!(
+            !*third_party_hit.lock().unwrap(),
+            "PRIVATE-TOKEN must not be forwarded to cross-origin redirect target"
+        );
     }
 }

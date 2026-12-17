@@ -2,21 +2,29 @@
 # 1. 禁止向任何远端的 main 分支推送包含 docs/ai/ 的提交（仅允许在 dev 分支提交）。
 # 2. 禁止直接向 GitHub 推送 docs/：历史中仍可能包含未脱敏截图；
 #    docs/assets/ 通过 scripts/publish-github.sh 快照公开，docs/ai/ 仅限内部 dev 分支。
+# 3. 推送到 GitHub 地址时，前 2 次推送拦截并提醒进行隐私排查，第 3 次推送才允许放行。
 remote="$1"
 url="${2:-$(git remote get-url --push "$remote" 2>/dev/null || git remote get-url "$remote" 2>/dev/null || printf '%s' "$remote")}"
+url_lower=$(printf '%s' "$url" | tr '[:upper:]' '[:lower:]')
 
 is_github=0
-case "$url" in
+case "$url_lower" in
   *github.com*|*github.*) is_github=1 ;;
 esac
 
 zero="0000000000000000000000000000000000000000"
 failed_main_ai=0
 failed_github_docs=0
+has_push_objects=0
+push_signature_input="$url_lower"
 
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ -z "$local_ref" ] && continue
   [ "$local_sha" = "$zero" ] && continue
+
+  has_push_objects=1
+  push_signature_input="${push_signature_input}
+${local_ref} ${local_sha} ${remote_ref} ${remote_sha}"
 
   if [ "$remote_ref" = "refs/heads/main" ] || [ "$local_ref" = "refs/heads/main" ]; then
     if git ls-tree -r --name-only "$local_sha" | grep -q '^docs/ai/'; then
@@ -48,6 +56,50 @@ if [ "$failed_github_docs" = "1" ]; then
   echo "历史中可能仍包含未脱敏截图；docs/assets/ 请通过快照脚本公开。" >&2
   echo "请使用 scripts/publish-github.sh（仅保留 docs/assets/，剔除 docs/ai/ 并忽略 /docs/ai/）。" >&2
   exit 1
+fi
+
+if [ "$is_github" = "1" ] && [ "$has_push_objects" = "1" ]; then
+  push_key=$(printf '%s\n' "$push_signature_input" | git hash-object --stdin)
+  git_dir=$(git rev-parse --git-dir 2>/dev/null || printf '.git')
+  state_file="$git_dir/github-push-privacy-guard"
+
+  prev_key=""
+  prev_count=0
+  if [ -f "$state_file" ]; then
+    read -r prev_key prev_count < "$state_file" || true
+  fi
+
+  case "$prev_count" in
+    ''|*[!0-9]*) prev_count=0 ;;
+  esac
+
+  if [ "$prev_key" = "$push_key" ]; then
+    attempt=$((prev_count + 1))
+  else
+    attempt=1
+  fi
+
+  if [ "$attempt" -lt 3 ]; then
+    printf '%s %s\n' "$push_key" "$attempt" > "$state_file"
+    remaining=$((3 - attempt))
+    echo "============================================================" >&2
+    echo "【GitHub 推送隐私排查提醒 - 第 ${attempt}/2 次拦截】" >&2
+    echo "目标远端: $remote ($url)" >&2
+    echo "------------------------------------------------------------" >&2
+    echo "即将向 GitHub 公开/外部仓库推送代码，请仔细排查以下隐私与敏感信息：" >&2
+    echo "  1. 密钥/凭据：API Token、密码、私钥、.env、.x-gitlab-tool-env 等" >&2
+    echo "  2. 内部信息：内网 IP（如 192.168.x.x）、内部域名、公司/项目敏感信息" >&2
+    echo "  3. 文档与截图：未脱敏截图、日志文件、docs/ai/ 等内部中间文档" >&2
+    echo "  4. 提交历史：git log 中的提交说明、作者信息及历史变更内容" >&2
+    echo "------------------------------------------------------------" >&2
+    echo "前 2 次推送将自动拦截提醒，第 3 次推送才会放行（还需再推送 ${remaining} 次）。" >&2
+    echo "注意：若排查期间修改了提交内容，确认计数将自动重置。" >&2
+    echo "============================================================" >&2
+    exit 1
+  fi
+
+  rm -f "$state_file"
+  echo "已通过第 3 次 GitHub 推送隐私排查确认，允许继续推送（远端: $remote）。" >&2
 fi
 
 exit 0

@@ -19,7 +19,7 @@
 use std::path::Path;
 
 use crate::service::git::{GitCommandResult, GitError, GitService, is_git_repo};
-use crate::service::progress::{GitOperation, ProgressSink};
+use crate::service::progress::{GitOperation, ProgressEvent, ProgressSink};
 
 use super::WorkflowError;
 use super::model::{
@@ -43,6 +43,45 @@ fn requested_branches(branches: Vec<String>) -> Vec<String> {
         .collect()
 }
 
+fn summarize_stderr(stderr: &str) -> Option<String> {
+    stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .find(|line| {
+            let lower = line.to_ascii_lowercase();
+            lower.starts_with("fatal:")
+                || lower.starts_with("error:")
+                || lower.contains("conflict")
+                || lower.contains("rejected")
+        })
+        .or_else(|| {
+            stderr
+                .lines()
+                .rev()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+        })
+        .map(str::to_string)
+}
+
+fn emit_item_result(
+    progress: &mut dyn ProgressSink,
+    action: &'static str,
+    target: &Path,
+    detail: Option<String>,
+    success: bool,
+    error: Option<String>,
+) {
+    progress.emit(ProgressEvent::ItemFinished {
+        action,
+        target: target.display().to_string(),
+        detail,
+        success,
+        error,
+    });
+}
+
 /// 对每个仓库依次切换并拉取给定分支；非 git 仓库记为失败但继续。
 pub fn update_repos(
     request: UpdateReposRequest,
@@ -52,7 +91,7 @@ pub fn update_repos(
         repos,
         branches,
         identity,
-        http_token,
+        http_auth,
     } = request;
     if repos.is_empty() {
         return Err(WorkflowError::InvalidRequest {
@@ -80,12 +119,21 @@ pub fn update_repos(
 
         if !is_git_repo(&repo) {
             for branch in &branches {
+                let err = format!("not a git repository: {}", repo.display());
+                emit_item_result(
+                    progress,
+                    "更新",
+                    &repo,
+                    Some(branch.clone()),
+                    false,
+                    Some("不是 git 仓库".to_string()),
+                );
                 repo_outcome.branches.push(BranchOutcome {
                     branch: branch.clone(),
                     checkout: Some(GitCommandResult {
                         success: false,
                         code: None,
-                        stderr: format!("not a git repository: {}", repo.display()),
+                        stderr: err,
                     }),
                     pull: None,
                 });
@@ -103,12 +151,21 @@ pub fn update_repos(
                 match git.default_branch(&repo) {
                     Ok(name) => name,
                     Err(error) => {
+                        let msg = error.to_string();
+                        emit_item_result(
+                            progress,
+                            "更新",
+                            &repo,
+                            Some("*".to_string()),
+                            false,
+                            Some(msg.clone()),
+                        );
                         repo_outcome.branches.push(BranchOutcome {
                             branch: branch.clone(),
                             checkout: Some(GitCommandResult {
                                 success: false,
                                 code: None,
-                                stderr: error.to_string(),
+                                stderr: msg,
                             }),
                             pull: None,
                         });
@@ -118,19 +175,54 @@ pub fn update_repos(
             } else {
                 branch.clone()
             };
-            let checkout = git
-                .checkout_with_identity(&repo, &branch, identity.as_ref(), progress)
-                .ok();
-            let pull = git
-                .pull_with_identity_auth(
-                    &repo,
-                    "origin",
-                    &branch,
-                    identity.as_ref(),
-                    http_token.as_deref(),
+            let checkout_res =
+                git.checkout_with_identity(&repo, &branch, identity.as_ref(), progress);
+            let pull_res = git.pull_with_identity_auth(
+                &repo,
+                "origin",
+                &branch,
+                identity.as_ref(),
+                http_auth.as_ref(),
+                progress,
+            );
+            let checkout_ok = matches!(&checkout_res, Ok(res) if res.success);
+            let pull_ok = matches!(&pull_res, Ok(res) if res.success);
+            let success = checkout_ok && pull_ok;
+            let error = if success {
+                None
+            } else if !checkout_ok {
+                match &checkout_res {
+                    Ok(res) => summarize_stderr(&res.stderr)
+                        .or_else(|| Some("切换分支失败".to_string())),
+                    Err(err) => Some(err.to_string()),
+                }
+            } else {
+                match &pull_res {
+                    Ok(res) => {
+                        summarize_stderr(&res.stderr).or_else(|| Some("拉取失败".to_string()))
+                    }
+                    Err(err) => Some(err.to_string()),
+                }
+            };
+            let checkout = checkout_res.ok();
+            let pull = match pull_res {
+                Ok(res) => Some(res),
+                Err(err) => Some(GitCommandResult {
+                    success: false,
+                    code: None,
+                    stderr: err.to_string(),
+                }),
+            };
+            if !progress.is_cancelled() {
+                emit_item_result(
                     progress,
-                )
-                .ok();
+                    "更新",
+                    &repo,
+                    Some(branch.clone()),
+                    success,
+                    error,
+                );
+            }
             repo_outcome.branches.push(BranchOutcome {
                 branch,
                 checkout,
@@ -171,11 +263,19 @@ pub fn checkout_repos(
         if progress.is_cancelled() {
             break;
         }
-        let result = if is_git_repo(&repo) {
+        let (target_branch, result) = if is_git_repo(&repo) {
             let target = if branch.trim() == "*" {
                 match git.default_branch(&repo) {
                     Ok(name) => name,
                     Err(error) => {
+                        emit_item_result(
+                            progress,
+                            "切换分支",
+                            &repo,
+                            Some("*".to_string()),
+                            false,
+                            Some(error.to_string()),
+                        );
                         outcome.repos.push(CheckoutRepoOutcome {
                             path: repo,
                             result: Err(error),
@@ -186,10 +286,42 @@ pub fn checkout_repos(
             } else {
                 branch.clone()
             };
-            git.checkout_with_identity(&repo, &target, identity.as_ref(), progress)
+            let res = git.checkout_with_identity(&repo, &target, identity.as_ref(), progress);
+            (target, res)
         } else {
-            Err(not_git_repo_error(GitOperation::Checkout, &repo))
+            (
+                branch.clone(),
+                Err(not_git_repo_error(GitOperation::Checkout, &repo)),
+            )
         };
+        if !progress.is_cancelled() {
+            match &result {
+                Ok(res) if res.success => emit_item_result(
+                    progress,
+                    "切换分支",
+                    &repo,
+                    Some(target_branch),
+                    true,
+                    None,
+                ),
+                Ok(res) => emit_item_result(
+                    progress,
+                    "切换分支",
+                    &repo,
+                    Some(target_branch),
+                    false,
+                    summarize_stderr(&res.stderr),
+                ),
+                Err(err) => emit_item_result(
+                    progress,
+                    "切换分支",
+                    &repo,
+                    Some(target_branch),
+                    false,
+                    Some(err.to_string()),
+                ),
+            }
+        }
         outcome
             .repos
             .push(CheckoutRepoOutcome { path: repo, result });
@@ -226,6 +358,33 @@ pub fn exec_repos(
         } else {
             Err(not_git_repo_error(GitOperation::Exec, &repo))
         };
+        if !progress.is_cancelled() {
+            match &result {
+                Ok(res) if res.success => {
+                    emit_item_result(progress, "执行指令", &repo, None, true, None);
+                }
+                Ok(res) => {
+                    emit_item_result(
+                        progress,
+                        "执行指令",
+                        &repo,
+                        None,
+                        false,
+                        summarize_stderr(&res.stderr),
+                    );
+                }
+                Err(err) => {
+                    emit_item_result(
+                        progress,
+                        "执行指令",
+                        &repo,
+                        None,
+                        false,
+                        Some(err.to_string()),
+                    );
+                }
+            }
+        }
         outcome.repos.push(ExecRepoOutcome { path: repo, result });
     }
 
@@ -263,6 +422,14 @@ pub fn set_commit_identities(
             break;
         }
         if !is_git_repo(&repo) {
+            emit_item_result(
+                progress,
+                "修改提交人",
+                &repo,
+                None,
+                false,
+                Some("不是 git 仓库".to_string()),
+            );
             outcome.failed.push(CommitIdentityFailure {
                 path: repo,
                 error: "not a git repository".to_string(),
@@ -273,20 +440,24 @@ pub fn set_commit_identities(
         match git.set_config(&repo, "user.name", &name, progress) {
             Ok(result) if result.success => {}
             Ok(result) => {
+                let err = format!(
+                    "git config user.name failed (code {:?}): {}",
+                    result.code,
+                    result.stderr.trim()
+                );
+                emit_item_result(progress, "修改提交人", &repo, None, false, Some(err.clone()));
                 outcome.failed.push(CommitIdentityFailure {
                     path: repo,
-                    error: format!(
-                        "git config user.name failed (code {:?}): {}",
-                        result.code,
-                        result.stderr.trim()
-                    ),
+                    error: err,
                 });
                 continue;
             }
             Err(error) => {
+                let err = error.to_string();
+                emit_item_result(progress, "修改提交人", &repo, None, false, Some(err.clone()));
                 outcome.failed.push(CommitIdentityFailure {
                     path: repo,
-                    error: error.to_string(),
+                    error: err,
                 });
                 continue;
             }
@@ -296,26 +467,47 @@ pub fn set_commit_identities(
             match git.set_config(&repo, "user.email", email, progress) {
                 Ok(result) if result.success => {}
                 Ok(result) => {
+                    let err = format!(
+                        "git config user.email failed (code {:?}): {}",
+                        result.code,
+                        result.stderr.trim()
+                    );
+                    emit_item_result(
+                        progress,
+                        "修改提交人",
+                        &repo,
+                        None,
+                        false,
+                        Some(err.clone()),
+                    );
                     outcome.failed.push(CommitIdentityFailure {
                         path: repo,
-                        error: format!(
-                            "git config user.email failed (code {:?}): {}",
-                            result.code,
-                            result.stderr.trim()
-                        ),
+                        error: err,
                     });
                     continue;
                 }
                 Err(error) => {
+                    let err = error.to_string();
+                    emit_item_result(
+                        progress,
+                        "修改提交人",
+                        &repo,
+                        None,
+                        false,
+                        Some(err.clone()),
+                    );
                     outcome.failed.push(CommitIdentityFailure {
                         path: repo,
-                        error: error.to_string(),
+                        error: err,
                     });
                     continue;
                 }
             }
         }
 
+        if !progress.is_cancelled() {
+            emit_item_result(progress, "修改提交人", &repo, None, true, None);
+        }
         outcome.updated.push(repo);
     }
 
@@ -341,7 +533,7 @@ mod tests {
             repos: vec![],
             branches: vec!["main".to_string()],
             identity: Some(identity()),
-            http_token: None,
+            http_auth: None,
         };
         assert!(update_repos(request, &mut NoopProgress).is_err());
     }
@@ -352,7 +544,7 @@ mod tests {
             repos: vec![std::path::PathBuf::from("/tmp/a")],
             branches: vec!["  ".to_string()],
             identity: Some(identity()),
-            http_token: None,
+            http_auth: None,
         };
         assert!(update_repos(request, &mut NoopProgress).is_err());
     }

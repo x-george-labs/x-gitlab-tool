@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{CloneProtocol, GitLabSettings};
 use crate::service::api::Project;
-use crate::service::git::{GitIdentity, GitService, is_git_repo};
-use crate::service::progress::ProgressSink;
+use crate::service::git::{GitHttpAuth, GitIdentity, GitService, is_git_repo};
+use crate::service::progress::{ProgressEvent, ProgressSink};
 
 use super::WorkflowError;
 use super::model::{CloneOutcome, CloneRequest, RepoFailure, clone_target_path};
@@ -50,8 +50,8 @@ pub fn clone_projects(
     })?;
 
     let git = GitService::new();
-    let http_token = matches!(settings.clone_protocol, CloneProtocol::Http)
-        .then_some(settings.access_token.as_str());
+    let http_auth = matches!(settings.clone_protocol, CloneProtocol::Http)
+        .then(|| GitHttpAuth::new(&settings.base_url, &settings.access_token));
     let multiple = request.projects.len() > 1;
     let mut outcome = CloneOutcome::default();
 
@@ -70,7 +70,7 @@ pub fn clone_projects(
                     project,
                     &request,
                     &url,
-                    http_token,
+                    http_auth.as_ref(),
                     &mut outcome,
                     progress,
                 );
@@ -79,6 +79,13 @@ pub fn clone_projects(
                     .map(|mut entries| entries.next().is_some())
                     .unwrap_or(true);
                 if non_empty {
+                    emit_clone_result(
+                        progress,
+                        &project.path_with_namespace,
+                        "克隆",
+                        false,
+                        Some("目标目录已存在且不是 git 仓库".to_string()),
+                    );
                     outcome.failed.push(RepoFailure {
                         url,
                         code: None,
@@ -89,9 +96,10 @@ pub fn clone_projects(
                         &git,
                         &request.directory,
                         &target,
+                        &project.path_with_namespace,
                         &url,
                         &request.identity,
-                        http_token,
+                        http_auth.as_ref(),
                         &mut outcome,
                         progress,
                     );
@@ -102,9 +110,10 @@ pub fn clone_projects(
                 &git,
                 &request.directory,
                 &target,
+                &project.path_with_namespace,
                 &url,
                 &request.identity,
-                http_token,
+                http_auth.as_ref(),
                 &mut outcome,
                 progress,
             );
@@ -121,13 +130,53 @@ fn repo_url(settings: &GitLabSettings, project: &Project) -> String {
     }
 }
 
+fn emit_clone_result(
+    progress: &mut dyn ProgressSink,
+    project: &str,
+    detail: &str,
+    success: bool,
+    error: Option<String>,
+) {
+    if progress.is_cancelled() {
+        return;
+    }
+    progress.emit(ProgressEvent::ItemFinished {
+        action: "拉取",
+        target: project.to_string(),
+        detail: Some(detail.to_string()),
+        success,
+        error,
+    });
+}
+
+fn first_error_line(stderr: &str) -> Option<String> {
+    stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .find(|line| {
+            let lower = line.to_ascii_lowercase();
+            lower.starts_with("fatal:") || lower.starts_with("error:")
+        })
+        .or_else(|| {
+            stderr
+                .lines()
+                .rev()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+        })
+        .map(str::to_string)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn clone_fresh(
     git: &GitService,
     root: &Path,
     target: &Path,
+    project_name: &str,
     url: &str,
     identity: &GitIdentity,
-    http_token: Option<&str>,
+    http_auth: Option<&GitHttpAuth>,
     outcome: &mut CloneOutcome,
     progress: &mut dyn ProgressSink,
 ) {
@@ -136,10 +185,12 @@ fn clone_fresh(
         .map(Path::to_path_buf)
         .unwrap_or_else(|| root.to_path_buf());
     if let Err(source) = fs::create_dir_all(&parent) {
+        let err = format!("failed to create {}: {source}", parent.display());
+        emit_clone_result(progress, project_name, "克隆", false, Some(err.clone()));
         outcome.failed.push(RepoFailure {
             url: url.to_string(),
             code: None,
-            stderr: format!("failed to create {}: {source}", parent.display()),
+            stderr: err,
         });
         return;
     }
@@ -154,43 +205,66 @@ fn clone_fresh(
         &dir_name,
         url,
         Some(identity),
-        http_token,
+        http_auth,
         progress,
     ) {
         Ok(result) if result.success => {
             let _ = git.set_config(target, "user.name", &identity.name, progress);
             let _ = git.set_config(target, "user.email", &identity.email, progress);
+            emit_clone_result(progress, project_name, "克隆", true, None);
             outcome.cloned.push(target.to_path_buf());
         }
-        Ok(result) => outcome.failed.push(RepoFailure {
-            url: url.to_string(),
-            code: result.code,
-            stderr: result.stderr,
-        }),
-        Err(error) => outcome.failed.push(RepoFailure {
-            url: url.to_string(),
-            code: None,
-            stderr: error.to_string(),
-        }),
+        Ok(result) => {
+            emit_clone_result(
+                progress,
+                project_name,
+                "克隆",
+                false,
+                first_error_line(&result.stderr),
+            );
+            outcome.failed.push(RepoFailure {
+                url: url.to_string(),
+                code: result.code,
+                stderr: result.stderr,
+            });
+        }
+        Err(error) => {
+            let err = error.to_string();
+            emit_clone_result(progress, project_name, "克隆", false, Some(err.clone()));
+            outcome.failed.push(RepoFailure {
+                url: url.to_string(),
+                code: None,
+                stderr: err,
+            });
+        }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_existing(
     git: &GitService,
     target: &Path,
     project: &Project,
     request: &CloneRequest,
     url: &str,
-    http_token: Option<&str>,
+    http_auth: Option<&GitHttpAuth>,
     outcome: &mut CloneOutcome,
     progress: &mut dyn ProgressSink,
 ) {
+    let project_name = &project.path_with_namespace;
     let branch = request
         .branch
         .clone()
         .filter(|branch| !branch.trim().is_empty())
         .or_else(|| project.default_branch.clone());
     let Some(branch) = branch else {
+        emit_clone_result(
+            progress,
+            project_name,
+            "更新",
+            false,
+            Some("项目没有默认分支".to_string()),
+        );
         outcome.failed.push(RepoFailure {
             url: url.to_string(),
             code: None,
@@ -199,9 +273,16 @@ fn update_existing(
         return;
     };
 
-    match git.fetch_auth(target, Some(&request.identity), http_token, progress) {
+    match git.fetch_auth(target, Some(&request.identity), http_auth, progress) {
         Ok(result) if result.success => {}
         Ok(result) => {
+            emit_clone_result(
+                progress,
+                project_name,
+                "更新",
+                false,
+                first_error_line(&result.stderr),
+            );
             outcome.failed.push(RepoFailure {
                 url: url.to_string(),
                 code: result.code,
@@ -210,10 +291,12 @@ fn update_existing(
             return;
         }
         Err(error) => {
+            let err = error.to_string();
+            emit_clone_result(progress, project_name, "更新", false, Some(err.clone()));
             outcome.failed.push(RepoFailure {
                 url: url.to_string(),
                 code: None,
-                stderr: error.to_string(),
+                stderr: err,
             });
             return;
         }
@@ -222,6 +305,13 @@ fn update_existing(
     match git.checkout_with_identity(target, &branch, Some(&request.identity), progress) {
         Ok(result) if result.success => {}
         Ok(result) => {
+            emit_clone_result(
+                progress,
+                project_name,
+                "更新",
+                false,
+                first_error_line(&result.stderr),
+            );
             outcome.failed.push(RepoFailure {
                 url: url.to_string(),
                 code: result.code,
@@ -230,10 +320,12 @@ fn update_existing(
             return;
         }
         Err(error) => {
+            let err = error.to_string();
+            emit_clone_result(progress, project_name, "更新", false, Some(err.clone()));
             outcome.failed.push(RepoFailure {
                 url: url.to_string(),
                 code: None,
-                stderr: error.to_string(),
+                stderr: err,
             });
             return;
         }
@@ -244,20 +336,36 @@ fn update_existing(
         "origin",
         &branch,
         Some(&request.identity),
-        http_token,
+        http_auth,
         progress,
     ) {
-        Ok(result) if result.success => outcome.updated.push(target.to_path_buf()),
-        Ok(result) => outcome.failed.push(RepoFailure {
-            url: url.to_string(),
-            code: result.code,
-            stderr: result.stderr,
-        }),
-        Err(error) => outcome.failed.push(RepoFailure {
-            url: url.to_string(),
-            code: None,
-            stderr: error.to_string(),
-        }),
+        Ok(result) if result.success => {
+            emit_clone_result(progress, project_name, "更新", true, None);
+            outcome.updated.push(target.to_path_buf());
+        }
+        Ok(result) => {
+            emit_clone_result(
+                progress,
+                project_name,
+                "更新",
+                false,
+                first_error_line(&result.stderr),
+            );
+            outcome.failed.push(RepoFailure {
+                url: url.to_string(),
+                code: result.code,
+                stderr: result.stderr,
+            });
+        }
+        Err(error) => {
+            let err = error.to_string();
+            emit_clone_result(progress, project_name, "更新", false, Some(err.clone()));
+            outcome.failed.push(RepoFailure {
+                url: url.to_string(),
+                code: None,
+                stderr: err,
+            });
+        }
     }
 }
 

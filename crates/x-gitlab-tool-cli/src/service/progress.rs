@@ -155,6 +155,14 @@ pub enum ProgressEvent {
         success: bool,
         error: Option<String>,
     },
+    /// 单个仓库/项目执行项结束（用于 UI 实时输出绿色成功 / 红色失败提示）。
+    ItemFinished {
+        action: &'static str,
+        target: String,
+        detail: Option<String>,
+        success: bool,
+        error: Option<String>,
+    },
 }
 
 /// 服务层使用的进度接收器。

@@ -168,6 +168,8 @@ impl ProgressSink for CliProgress {
             // webhook 是 GPUI 专用事件；CLI 静默。
             ProgressEvent::WebhookStarted { .. } => {}
             ProgressEvent::WebhookFinished { .. } => {}
+            // 逐项汇总提示是 GPUI 控制台专用事件；CLI 保持原有输出格式。
+            ProgressEvent::ItemFinished { .. } => {}
         }
     }
 

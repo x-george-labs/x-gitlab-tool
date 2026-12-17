@@ -19,7 +19,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use x_gitlab_tool::service::progress::CancelToken;
 
@@ -49,7 +49,6 @@ pub struct UiInputs {
     pub command: Entity<InputState>,
     pub webhook_url: Entity<InputState>,
     pub webhook_secret: Entity<InputState>,
-    pub local_root: Entity<InputState>,
     pub form_name: Entity<InputState>,
     pub form_repo: Entity<InputState>,
     pub form_token: Entity<InputState>,
@@ -57,6 +56,7 @@ pub struct UiInputs {
     pub form_commit_email: Entity<InputState>,
     pub op_commit_name: Entity<InputState>,
     pub op_commit_email: Entity<InputState>,
+    pub console_search: Entity<InputState>,
 }
 
 impl UiInputs {
@@ -71,7 +71,6 @@ impl UiInputs {
                 .new(|cx| InputState::new(window, cx).placeholder("https://hooks.example.com/...")),
             webhook_secret: cx
                 .new(|cx| InputState::new(window, cx).placeholder("Secret 令牌（可选）")),
-            local_root: cx.new(|cx| InputState::new(window, cx).placeholder("本地仓库根目录")),
             form_name: cx.new(|cx| InputState::new(window, cx).placeholder("Profile 名称")),
             form_repo: cx
                 .new(|cx| InputState::new(window, cx).placeholder("https://gitlab.example.com")),
@@ -82,6 +81,8 @@ impl UiInputs {
             op_commit_name: cx.new(|cx| InputState::new(window, cx).placeholder("提交人 username")),
             op_commit_email: cx
                 .new(|cx| InputState::new(window, cx).placeholder("提交邮箱（可选）")),
+            console_search: cx
+                .new(|cx| InputState::new(window, cx).placeholder("搜索日志，回车确认")),
         }
     }
 
@@ -94,7 +95,6 @@ impl UiInputs {
             self.command.clone(),
             self.webhook_url.clone(),
             self.webhook_secret.clone(),
-            self.local_root.clone(),
             self.form_name.clone(),
             self.form_repo.clone(),
             self.form_token.clone(),
@@ -102,6 +102,7 @@ impl UiInputs {
             self.form_commit_email.clone(),
             self.op_commit_name.clone(),
             self.op_commit_email.clone(),
+            self.console_search.clone(),
         ]
     }
 }
@@ -118,10 +119,12 @@ impl Render for AppState {
         if !gpui_kit::base::TextSelection::has_selection(window, cx) && !self.copy_button_pressed {
             self.last_selection.clear();
         }
-        {
+        if self.console_search_query.is_empty() {
             let offset = self.console_scroll.offset();
             let current_max = self.console_scroll.max_offset();
-            if f32::from(offset.y) >= f32::from(self.console_last_max) - 2.0 {
+            if current_max.y > px(0.0)
+                && is_scroll_near_bottom(f32::from(offset.y), f32::from(current_max.y), 4.0)
+            {
                 self.console_auto_scroll = true;
             }
             if self.console_auto_scroll {
@@ -304,7 +307,7 @@ impl Render for AppState {
                         .h_full()
                         .w_full()
                         .min_w(px(0.0))
-                        .child(ui::console::render(self, &entity));
+                        .child(ui::console::render(self, inputs, &entity));
                     let max_console = window.bounds().size.height * 0.5;
                     let split = div()
                         .w_full()
@@ -336,7 +339,7 @@ impl Render for AppState {
                         root = root.child(
                             div()
                                 .absolute()
-                                .top(px(62.0))
+                                .top(px(crate::theme::TITLE_BAR_HEIGHT + 52.0))
                                 .right(px(28.0))
                                 .child(ui::toolbar::render_profile_menu(self, &entity)),
                         );
@@ -881,6 +884,16 @@ pub fn load_more_remote_children(entity: &Entity<AppState>, group_id: u64, cx: &
     );
 }
 
+/// 打开本地目录：写入历史记录并开始扫描。
+pub fn open_local_dir(entity: &Entity<AppState>, root: PathBuf, cx: &mut App) {
+    entity.update(cx, |state, cx| {
+        state.record_local_dir(&root);
+        state.local_dir_menu_open = false;
+        cx.notify();
+    });
+    start_local_scan(entity, root, cx);
+}
+
 pub fn start_local_scan(entity: &Entity<AppState>, root: PathBuf, cx: &mut App) {
     let (_, handle, event_tx, _) = snapshot(entity, cx);
     entity.update(cx, |state, cx| {
@@ -968,9 +981,7 @@ pub fn start_operation(entity: &Entity<AppState>, request: OperationRequest, cx:
     let Some(profile) = profile else {
         entity.update(cx, |state, cx| {
             state.operation.status = OperationStatus::Idle;
-            state
-                .console
-                .push(crate::console::ConsoleLine::stderr("请先配置 Profile"));
+            state.log_error("请先配置 Profile");
             cx.notify();
         });
         return;
@@ -985,11 +996,7 @@ pub fn start_operation(entity: &Entity<AppState>, request: OperationRequest, cx:
         state.operation.active_kind = Some(request_kind);
         state.operation.confirm = None;
         state.console.push_operation_separator();
-        state
-            .console
-            .push(crate::console::ConsoleLine::info(format!(
-                "开始执行: {label}"
-            )));
+        state.log_info(format!("开始执行: {label}"));
         cx.notify();
     });
     handle.spawn(async move {
@@ -1015,9 +1022,7 @@ pub fn stop_operation(entity: &Entity<AppState>, cx: &mut App) {
         };
         cancel.cancel();
         state.operation.status = OperationStatus::Stopping;
-        state
-            .console
-            .push(crate::console::ConsoleLine::info("正在停止操作…"));
+        state.log_warning("正在停止操作…");
         cx.notify();
     });
 }
@@ -1057,6 +1062,26 @@ pub fn run() {
                     for input in inputs.all() {
                         cx.observe(&input, |_, _, cx| cx.notify()).detach();
                     }
+                    cx.subscribe(
+                        &inputs.console_search,
+                        |state: &mut AppState, input, event: &InputEvent, cx| match event {
+                            InputEvent::PressEnter { shift, .. } => {
+                                let query = input.read(cx).value().to_string();
+                                state.submit_console_search(query, *shift);
+                                cx.notify();
+                            }
+                            InputEvent::Change => {
+                                if input.read(cx).value().trim().is_empty()
+                                    && !state.console_search_query.is_empty()
+                                {
+                                    state.clear_console_search();
+                                    cx.notify();
+                                }
+                            }
+                            _ => {}
+                        },
+                    )
+                    .detach();
                     let mut app_state = AppState::new(store, runtime, console_tx, event_tx, inputs);
                     app_state.console_focus = Some(cx.focus_handle());
                     app_state
@@ -1066,7 +1091,7 @@ pub fn run() {
                 cx.spawn(async move |cx| {
                     while let Some(line) = console_rx.recv().await {
                         console_state.update(cx, |state, cx| {
-                            state.console.push(line);
+                            state.push_console_line(line);
                             cx.notify();
                         });
                     }
@@ -1105,8 +1130,24 @@ pub fn run() {
                 })
                 .detach();
 
-                if state.read(cx).active_profile().is_some() {
-                    load_remote_roots(&state, cx);
+                let (mode, has_profile, initial_dir) = state.read_with(cx, |state, _| {
+                    (
+                        state.mode,
+                        state.active_profile().is_some(),
+                        state.local.dir_history.first().cloned(),
+                    )
+                });
+                match mode {
+                    ViewMode::Local => {
+                        if let Some(dir) = initial_dir.filter(|path| path.is_dir()) {
+                            start_local_scan(&state, dir, cx);
+                        }
+                    }
+                    ViewMode::Remote => {
+                        if has_profile {
+                            load_remote_roots(&state, cx);
+                        }
+                    }
                 }
                 state
             })

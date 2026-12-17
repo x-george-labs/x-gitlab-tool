@@ -17,6 +17,7 @@
 //! 左侧列表卡片：远端 group/project 与本地 git 项目，支持搜索与滚动。
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::{Popup, Select};
 use gpui_kit::component::Icon;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Input;
@@ -33,9 +34,9 @@ use crate::state::{
     AppState, ViewMode, local_descendant_ids, remote_descendant_group_ids, remote_descendant_ids,
 };
 use crate::ui::components::{
-    self, BG_TRACK, DANGER, DANGER_SOFT, OUTLINE_VARIANT, PRIMARY, PRIMARY_CONTAINER, RADIUS_PILL,
-    RADIUS_TAG, SEARCH_BG, SUCCESS, SURFACE_CONTAINER_LOW, TEXT, TEXT_SECONDARY, TEXT_TERTIARY,
-    WARNING,
+    self, BG_TRACK, DANGER, DANGER_SOFT, ON_PRIMARY_CONTAINER, OUTLINE_VARIANT, PRIMARY,
+    PRIMARY_CONTAINER, RADIUS_PILL, RADIUS_TAG, SEARCH_BG, SUCCESS, SURFACE,
+    SURFACE_CONTAINER_LOW, TEXT, TEXT_SECONDARY, TEXT_TERTIARY, WARNING,
 };
 
 pub fn render(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) -> Div {
@@ -68,20 +69,7 @@ fn search_field(inputs: &UiInputs) -> Div {
 }
 
 fn panel_header(state: &AppState, total: usize, remote: bool, entity: &Entity<AppState>) -> Div {
-    let label = {
-        let label = state.project_label();
-        if label.trim().is_empty() {
-            "未配置仓库".to_string()
-        } else {
-            label
-        }
-    };
-    let icon = if remote {
-        IconName::GitBranch
-    } else {
-        IconName::FolderOpen
-    };
-    div()
+    let mut header = div()
         .flex()
         .flex_col()
         .gap(px(6.0))
@@ -108,8 +96,18 @@ fn panel_header(state: &AppState, total: usize, remote: bool, entity: &Entity<Ap
                         .child(components::count_badge(total))
                         .child(refresh_button(state, entity)),
                 ),
-        )
-        .child(
+        );
+
+    if remote {
+        let label = {
+            let label = state.project_label();
+            if label.trim().is_empty() {
+                "未配置仓库".to_string()
+            } else {
+                label
+            }
+        };
+        header = header.child(
             div()
                 .flex()
                 .flex_row()
@@ -117,7 +115,7 @@ fn panel_header(state: &AppState, total: usize, remote: bool, entity: &Entity<Ap
                 .gap_2()
                 .min_w(px(0.0))
                 .child(
-                    Icon::new(icon)
+                    Icon::new(IconName::GitBranch)
                         .size(px(14.0))
                         .text_color(rgb(TEXT_TERTIARY)),
                 )
@@ -131,7 +129,10 @@ fn panel_header(state: &AppState, total: usize, remote: bool, entity: &Entity<Ap
                         .text_color(rgb(TEXT_SECONDARY))
                         .child(label),
                 ),
-        )
+        );
+    }
+
+    header
 }
 
 /// 刷新项目列表（不是刷新整个窗口）：远端重新拉根节点，本地重新扫描根目录。
@@ -693,34 +694,242 @@ fn remote_row(
     row
 }
 
-fn render_local(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) -> Div {
-    let query = state.tree_search.trim().to_lowercase();
-    let root_input = Input::new(&inputs.local_root)
+/// 本地历史目录下拉选择框：展示所有打开过的历史目录（支持逐项删除），底部固定“打开新目录”按钮。
+fn local_dir_select(state: &AppState, entity: &Entity<AppState>) -> Div {
+    let open = state.local_dir_menu_open;
+    let current_path = state
+        .local
+        .root
+        .as_ref()
+        .map(|path| path.display().to_string());
+    let trigger_label = current_path
+        .clone()
+        .unwrap_or_else(|| "选择目录".to_string());
+    let has_value = current_path.is_some();
+
+    let toggle_entity = entity.clone();
+    let mut trigger = div()
+        .id(ElementId::Name("local-dir-trigger".into()))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_2()
         .w_full()
-        .appearance(true)
-        .bordered(true)
-        .focus_bordered(true)
-        .bg(rgb(SURFACE_CONTAINER_LOW))
-        .border_color(rgb(OUTLINE_VARIANT))
+        .h(px(36.0))
+        .px(px(12.0))
         .rounded(px(12.0))
-        .text_size(px(12.5))
-        .prefix(
-            div().pl(px(2.0)).child(
-                Icon::new(IconName::FolderOpen)
+        .bg(rgb(SURFACE_CONTAINER_LOW))
+        .border_1()
+        .border_color(rgb(if open { PRIMARY } else { OUTLINE_VARIANT }))
+        .hover(|this| this.border_color(rgb(PRIMARY)))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    Icon::new(IconName::FolderOpen)
+                        .size(px(13.5))
+                        .text_color(rgb(if has_value { PRIMARY } else { TEXT_TERTIARY })),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(12.5))
+                        .text_color(rgb(if has_value { TEXT } else { TEXT_SECONDARY }))
+                        .child(trigger_label.clone()),
+                ),
+        )
+        .child(
+            Icon::new(IconName::ChevronDown)
+                .size(px(14.0))
+                .text_color(rgb(TEXT_SECONDARY)),
+        )
+        .on_click(move |_, _, cx| {
+            toggle_entity.update(cx, |state, cx| {
+                state.local_dir_menu_open = !open;
+                cx.notify();
+            });
+        });
+
+    if let Some(full_path) = current_path {
+        trigger = trigger.tooltip(move |window, cx| Tooltip::new(full_path.clone()).build(window, cx));
+    }
+
+    let open_entity = entity.clone();
+    let root = Select::new(ElementId::Name("local-dir-select".into()))
+        .open(open)
+        .on_open_change(move |next, _, cx| {
+            open_entity.update(cx, |state, cx| {
+                state.local_dir_menu_open = next;
+                cx.notify();
+            });
+        })
+        .accessibility_label("选择本地目录")
+        .accessibility_value(trigger_label)
+        .w_full()
+        .child(trigger);
+
+    let mut history_rows: Vec<Div> = Vec::new();
+    for (idx, dir_path) in state.local.dir_history.iter().enumerate() {
+        let is_active = state.local.root.as_ref() == Some(dir_path);
+        let path_str = dir_path.display().to_string();
+        let tooltip_path = path_str.clone();
+        let select_path = dir_path.clone();
+        let select_entity = entity.clone();
+        let delete_path = dir_path.clone();
+        let delete_entity = entity.clone();
+
+        let mut select_area = div()
+            .id(ElementId::Name(format!("local-dir-opt:{idx}").into()))
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .px(px(6.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(
+                Icon::new(IconName::Folder)
                     .size(px(13.0))
-                    .text_color(rgb(TEXT_TERTIARY)),
-            ),
-        );
-    let root_input = Styled::h(root_input, px(36.0));
+                    .text_color(rgb(if is_active {
+                        ON_PRIMARY_CONTAINER
+                    } else {
+                        TEXT_SECONDARY
+                    })),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(12.5))
+                    .text_color(rgb(if is_active {
+                        ON_PRIMARY_CONTAINER
+                    } else {
+                        TEXT
+                    }))
+                    .child(path_str),
+            )
+            .tooltip(move |window, cx| Tooltip::new(tooltip_path.clone()).build(window, cx))
+            .on_click(move |_, _, cx| {
+                app::open_local_dir(&select_entity, select_path.clone(), cx);
+            });
+
+        if is_active {
+            select_area = select_area.child(
+                Icon::new(IconName::Check)
+                    .size(px(13.0))
+                    .text_color(rgb(PRIMARY)),
+            );
+        }
+
+        let delete_btn = div()
+            .id(ElementId::Name(format!("local-dir-del:{idx}").into()))
+            .size(px(24.0))
+            .flex_shrink_0()
+            .rounded(px(8.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(rgb(TEXT_TERTIARY))
+            .hover(|this| this.bg(rgb(DANGER_SOFT)).text_color(rgb(DANGER)))
+            .child(Icon::new(IconName::Trash).size(px(12.5)))
+            .tooltip(move |window, cx| Tooltip::new("删除历史目录").build(window, cx))
+            .on_click(move |_, _, cx| {
+                delete_entity.update(cx, |state, cx| {
+                    state.delete_local_dir(&delete_path);
+                    cx.notify();
+                });
+            });
+
+        let mut row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .w_full()
+            .h(px(34.0))
+            .px(px(4.0))
+            .rounded(px(10.0))
+            .child(select_area)
+            .child(delete_btn);
+
+        row = if is_active {
+            row.bg(rgb(PRIMARY_CONTAINER))
+        } else {
+            row.hover(|this| this.bg(rgb(BG_TRACK)))
+        };
+        history_rows.push(row);
+    }
+
+    let history_section = if history_rows.is_empty() {
+        div()
+            .w_full()
+            .h(px(34.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(12.0))
+            .text_color(rgb(TEXT_TERTIARY))
+            .child("暂无历史目录")
+    } else {
+        let scroll_list = div()
+            .id(ElementId::Name("local-dir-history-scroll".into()))
+            .w_full()
+            .max_h(px(220.0))
+            .overflow_y_scroll()
+            .track_scroll(&state.local_dir_scroll)
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .children(history_rows),
+            );
+        div()
+            .relative()
+            .w_full()
+            .overflow_hidden()
+            .child(scroll_list)
+            .vertical_scrollbar(&state.local_dir_scroll)
+    };
 
     let picker_entity = entity.clone();
-    let picker_input = inputs.local_root.clone();
-    let pick = components::ep_button(
-        ElementId::Name("local-pick".into()),
-        "选择目录",
-        components::EpButtonKind::Default,
-        true,
-        move |_, window, cx| {
+    let open_new_btn = div()
+        .id(ElementId::Name("local-dir-open-new".into()))
+        .w_full()
+        .h(px(34.0))
+        .px(px(10.0))
+        .rounded(px(10.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .text_size(px(12.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(PRIMARY))
+        .hover(|this| this.bg(rgb(PRIMARY_CONTAINER)))
+        .child(Icon::new(IconName::Plus).size(px(14.0)))
+        .child("打开新目录")
+        .on_click(move |_, window, cx| {
+            picker_entity.update(cx, |state, cx| {
+                state.local_dir_menu_open = false;
+                cx.notify();
+            });
             let receiver = cx.prompt_for_paths(PathPromptOptions {
                 files: false,
                 directories: true,
@@ -728,12 +937,11 @@ fn render_local(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) 
                 prompt: Some("选择本地仓库目录".into()),
             });
             let entity = picker_entity.clone();
-            let input = picker_input.clone();
             window
                 .spawn(cx, async move |cx| match receiver.await {
                     Ok(Ok(Some(paths))) => {
                         if let Some(path) = paths.into_iter().next() {
-                            cx.update(|window, app| {
+                            cx.update(|_, app| {
                                 let root = if path.is_dir() {
                                     path
                                 } else {
@@ -741,10 +949,7 @@ fn render_local(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) 
                                         .map(std::path::Path::to_path_buf)
                                         .unwrap_or(path)
                                 };
-                                input.update(app, |state, cx| {
-                                    state.set_value(root.display().to_string(), window, cx);
-                                });
-                                app::start_local_scan(&entity, root, app);
+                                app::open_local_dir(&entity, root, app);
                             })
                             .ok();
                         }
@@ -761,17 +966,31 @@ fn render_local(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) 
                     _ => {}
                 })
                 .detach();
-        },
-    );
+        });
 
-    let controls = div()
+    let menu = div()
         .flex()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .w_full()
-        .child(div().flex_1().min_w(px(0.0)).child(root_input))
-        .child(pick);
+        .flex_col()
+        .w(px(398.0))
+        .p(px(4.0))
+        .bg(rgb(SURFACE))
+        .rounded(px(16.0))
+        .border_1()
+        .border_color(rgb(OUTLINE_VARIANT))
+        .shadow_md()
+        .overflow_hidden()
+        .child(history_section)
+        .child(div().h(px(1.0)).my(px(4.0)).w_full().bg(rgb(OUTLINE_VARIANT)))
+        .child(open_new_btn);
+
+    let popup = Popup::new(ElementId::Name("local-dir-popup".into()), root).offset(px(6.0));
+    let popup = if open { popup.content(menu) } else { popup };
+    div().w_full().child(popup)
+}
+
+fn render_local(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) -> Div {
+    let query = state.tree_search.trim().to_lowercase();
+    let controls = local_dir_select(state, entity);
 
     let mut rows: Vec<Div> = Vec::new();
     if state.local.scanning {

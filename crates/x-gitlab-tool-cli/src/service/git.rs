@@ -59,25 +59,125 @@ pub fn git_config_args(identity: Option<&GitIdentity>) -> Vec<String> {
     }
 }
 
+/// 限定目标站点的 Git HTTP(S) 认证凭据。
+///
+/// 只有当目标仓库 URL 与 `base_url` 同源（协议、主机、端口一致，且满足
+/// `base_url` 的路径前缀）时，才会启用临时 credential helper 注入令牌，
+/// 避免将 GitLab Token 发送给第三方主机或通过协议降级泄露。
+#[derive(Clone, PartialEq, Eq)]
+pub struct GitHttpAuth {
+    pub base_url: String,
+    pub token: String,
+}
+
+impl GitHttpAuth {
+    pub fn new(base_url: impl Into<String>, token: impl Into<String>) -> Self {
+        Self {
+            base_url: base_url.into(),
+            token: token.into(),
+        }
+    }
+}
+
+impl std::fmt::Debug for GitHttpAuth {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GitHttpAuth")
+            .field("base_url", &self.base_url)
+            .field("token", &"<redacted>")
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedHttpTarget {
+    /// 规范化后的 origin（含非默认端口、小写主机、IPv6 方括号），如 `https://gitlab.example.com`。
+    origin: String,
+    /// 去掉末尾 `/` 后的路径前缀；根路径为空串 `""`，子路径如 `"/gitlab"`。
+    path_prefix: String,
+}
+
+fn parse_http_target(raw: &str) -> Option<ParsedHttpTarget> {
+    let url = reqwest::Url::parse(raw.trim()).ok()?;
+    let scheme = url.scheme();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    if url.host_str().is_none() {
+        return None;
+    }
+    let origin = url.origin().ascii_serialization();
+    if origin == "null" {
+        return None;
+    }
+    let trimmed = url.path().trim_end_matches('/');
+    let path_prefix = if trimmed.is_empty() || trimmed == "/" {
+        String::new()
+    } else {
+        trimmed.to_string()
+    };
+    Some(ParsedHttpTarget {
+        origin,
+        path_prefix,
+    })
+}
+
+/// 校验目标仓库 URL 是否与 `base_url` 匹配，决定是否允许附带 HTTP(S) 令牌。
+///
+/// 要求双方均为 `http`/`https` 且同源（scheme、host、有效端口一致）；
+/// 若 `base_url` 包含子路径（如 `https://example.com/gitlab`），目标 URL 路径也必须位于该前缀下。
+pub fn url_matches_http_auth(target_url: &str, base_url: &str) -> bool {
+    let (Some(target), Some(base)) = (parse_http_target(target_url), parse_http_target(base_url))
+    else {
+        return false;
+    };
+    if target.origin != base.origin {
+        return false;
+    }
+    if base.path_prefix.is_empty() {
+        return true;
+    }
+    target.path_prefix == base.path_prefix
+        || target
+            .path_prefix
+            .strip_prefix(&base.path_prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
 /// 构造 HTTP(S) 克隆/拉取用的 git 参数与子进程环境。
 ///
-/// 通过临时 credential helper（从环境变量读取令牌）提供 GitLab 凭据，
-/// 令牌不会出现在命令行参数、进度日志或错误文案中；同时禁用 GCM 交互提示，
-/// 避免无终端环境下因凭据提示失败。
-fn http_auth_args(token: Option<&str>) -> (Vec<String>, Option<(&'static str, &str)>, bool) {
-    match token {
-        Some(token) => (
-            vec![
-                "-c".to_string(),
-                "credential.helper=".to_string(),
-                "-c".to_string(),
-                "credential.helper=!f() { echo username=oauth2; echo password=$X_GITLAB_TOOL_HTTP_TOKEN; }; f".to_string(),
-            ],
-            Some(("X_GITLAB_TOOL_HTTP_TOKEN", token)),
-            true,
-        ),
-        None => (Vec::new(), None, false),
+/// 仅当 `target_url` 与 `auth.base_url` 同源且满足路径前缀时才注入令牌：
+/// 1. 使用按站点限定的 `credential.<scope>.helper`，即使服务端重定向或子模块指向第三方域名，
+///    git 也不会对非目标域名调用该 helper；
+/// 2. 令牌通过环境变量传入且仅在 `get` 阶段输出，不进入命令行参数、进度日志或错误文案；
+/// 3. 目标不匹配（如 SSH、GitHub 或其他站点）时不设置令牌环境变量，也不覆盖用户原有凭据助手。
+fn http_auth_args<'a>(
+    target_url: Option<&str>,
+    auth: Option<&'a GitHttpAuth>,
+) -> (Vec<String>, Option<(&'static str, &'a str)>, bool) {
+    let (Some(target_url), Some(auth)) = (target_url, auth) else {
+        return (Vec::new(), None, false);
+    };
+    if auth.token.is_empty() || !url_matches_http_auth(target_url, &auth.base_url) {
+        return (Vec::new(), None, false);
     }
+    let Some(base) = parse_http_target(&auth.base_url) else {
+        return (Vec::new(), None, false);
+    };
+    let scope = format!("{}{}", base.origin, base.path_prefix);
+    let key = format!("credential.{scope}.helper");
+    (
+        vec![
+            "-c".to_string(),
+            format!("{key}="),
+            "-c".to_string(),
+            format!(
+                "{key}=!f() {{ test \"$1\" = get && printf '%s\\n' \"username=oauth2\" \"password=$X_GITLAB_TOOL_HTTP_TOKEN\"; }}; f"
+            ),
+        ],
+        Some(("X_GITLAB_TOOL_HTTP_TOKEN", auth.token.as_str())),
+        true,
+    )
 }
 
 /// 计算 `git clone` 的目标目录：`<parent>/<dir_name>`。
@@ -142,15 +242,15 @@ impl GitService {
 
     /// 在 `<parent>/<dir_name>` 处执行 `git clone <url> <target>`（可带身份）。
     ///
-    /// `http_token` 用于 HTTP(S) 克隆：通过临时 credential helper + 环境变量提供
-    /// GitLab 令牌，令牌不进入 URL、参数日志或错误文案；SSH 克隆传 `None`。
+    /// `http_auth` 用于 HTTP(S) 克隆：仅当 `url` 与 `http_auth.base_url` 同源且满足路径前缀时，
+    /// 才通过按站点限定的临时 credential helper + 环境变量提供 GitLab 令牌；SSH 克隆传 `None`。
     pub fn clone_into(
         &self,
         parent: &Path,
         dir_name: &str,
         url: &str,
         identity: Option<&GitIdentity>,
-        http_token: Option<&str>,
+        http_auth: Option<&GitHttpAuth>,
         progress: &mut dyn ProgressSink,
     ) -> Result<GitCommandResult, GitError> {
         let target = clone_target(parent, dir_name);
@@ -159,7 +259,7 @@ impl GitService {
             url.to_string(),
             target.to_string_lossy().to_string(),
         ];
-        let (extra, env, deny_prompt) = http_auth_args(http_token);
+        let (extra, env, deny_prompt) = http_auth_args(Some(url), http_auth);
         self.run_vec_auth(
             parent,
             GitOperation::Clone,
@@ -170,6 +270,28 @@ impl GitService {
             deny_prompt,
             progress,
         )
+    }
+
+    /// 读取仓库指定 remote（如 `origin`）的实际拉取 URL（包含 git `insteadOf` 展开）。
+    pub fn remote_url(&self, repo: &Path, remote: &str) -> Result<String, GitError> {
+        let output = git_command()
+            .args(["remote", "get-url", remote])
+            .current_dir(repo)
+            .output()
+            .map_err(|source| GitError::Spawn {
+                operation: GitOperation::Config,
+                cwd: repo.to_path_buf(),
+                source,
+            })?;
+        if !output.status.success() {
+            return Err(GitError::NonZero {
+                operation: GitOperation::Config,
+                cwd: repo.to_path_buf(),
+                status: output.status.code(),
+                stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            });
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
 
     /// 列出本地与远端分支；非零退出视为错误，且不发送进度事件。
@@ -283,18 +405,19 @@ impl GitService {
         self.pull_with_identity_auth(repo, remote, branch, identity, None, progress)
     }
 
-    /// 带 HTTP 令牌的 `git pull`；令牌通过 credential helper 环境变量提供。
+    /// 带 HTTP 认证的 `git pull`；仅当 `remote` 指向 URL 与 `http_auth.base_url` 匹配时才注入令牌。
     pub fn pull_with_identity_auth(
         &self,
         repo: &Path,
         remote: &str,
         branch: &str,
         identity: Option<&GitIdentity>,
-        http_token: Option<&str>,
+        http_auth: Option<&GitHttpAuth>,
         progress: &mut dyn ProgressSink,
     ) -> Result<GitCommandResult, GitError> {
         let args = vec!["pull".to_string(), remote.to_string(), branch.to_string()];
-        let (extra, env, deny_prompt) = http_auth_args(http_token);
+        let remote_url = http_auth.and_then(|_| self.remote_url(repo, remote).ok());
+        let (extra, env, deny_prompt) = http_auth_args(remote_url.as_deref(), http_auth);
         self.run_vec_auth(
             repo,
             GitOperation::Pull,
@@ -317,16 +440,17 @@ impl GitService {
         self.fetch_auth(repo, identity, None, progress)
     }
 
-    /// 带 HTTP 令牌的 `git fetch`；令牌通过 credential helper 环境变量提供。
+    /// 带 HTTP 认证的 `git fetch`；仅当 `origin` 指向 URL 与 `http_auth.base_url` 匹配时才注入令牌。
     pub fn fetch_auth(
         &self,
         repo: &Path,
         identity: Option<&GitIdentity>,
-        http_token: Option<&str>,
+        http_auth: Option<&GitHttpAuth>,
         progress: &mut dyn ProgressSink,
     ) -> Result<GitCommandResult, GitError> {
         let args = vec!["fetch".to_string()];
-        let (extra, env, deny_prompt) = http_auth_args(http_token);
+        let remote_url = http_auth.and_then(|_| self.remote_url(repo, "origin").ok());
+        let (extra, env, deny_prompt) = http_auth_args(remote_url.as_deref(), http_auth);
         self.run_vec_auth(
             repo,
             GitOperation::Fetch,
@@ -636,17 +760,137 @@ mod tests {
     }
 
     #[test]
-    fn http_auth_args_do_not_leak_token_in_args() {
-        let (extra, env, deny_prompt) = http_auth_args(Some("secret-token"));
+    fn http_auth_args_are_scoped_and_do_not_leak_token() {
+        let auth = GitHttpAuth::new("https://gitlab.example.com", "secret-token");
+        let (extra, env, deny_prompt) =
+            http_auth_args(Some("https://gitlab.example.com/group/repo.git"), Some(&auth));
         let joined = extra.join(" ");
-        assert!(joined.contains("credential.helper="));
+        assert!(joined.contains("credential.https://gitlab.example.com.helper="));
         assert!(!joined.contains("secret-token"), "{joined}");
         assert_eq!(env, Some(("X_GITLAB_TOOL_HTTP_TOKEN", "secret-token")));
         assert!(deny_prompt);
 
-        let (extra, env, deny_prompt) = http_auth_args(None);
+        // 第三方域名：不注入令牌环境变量，也不覆盖默认凭据助手。
+        let (extra, env, deny_prompt) =
+            http_auth_args(Some("https://github.com/other/repo.git"), Some(&auth));
         assert!(extra.is_empty());
         assert!(env.is_none());
         assert!(!deny_prompt);
+
+        // 无认证信息
+        let (extra, env, deny_prompt) =
+            http_auth_args(Some("https://gitlab.example.com/group/repo.git"), None);
+        assert!(extra.is_empty());
+        assert!(env.is_none());
+        assert!(!deny_prompt);
+    }
+
+    #[test]
+    fn url_matches_http_auth_checks_origin_and_subpath() {
+        assert!(url_matches_http_auth(
+            "https://GITLAB.EXAMPLE.COM:443/group/repo.git",
+            "https://gitlab.example.com/"
+        ));
+        assert!(url_matches_http_auth(
+            "http://127.0.0.1:8080/group/repo.git",
+            "http://127.0.0.1:8080"
+        ));
+        assert!(url_matches_http_auth(
+            "https://example.com/gitlab/group/repo.git",
+            "https://example.com/gitlab"
+        ));
+
+        // 禁止跨主机、端口不一致、协议降级、子路径前缀伪造及非 HTTP 协议。
+        assert!(!url_matches_http_auth(
+            "https://github.com/group/repo.git",
+            "https://gitlab.example.com"
+        ));
+        assert!(!url_matches_http_auth(
+            "https://gitlab.example.com.evil.com/group/repo.git",
+            "https://gitlab.example.com"
+        ));
+        assert!(!url_matches_http_auth(
+            "https://gitlab.example.com@evil.com/group/repo.git",
+            "https://gitlab.example.com"
+        ));
+        assert!(!url_matches_http_auth(
+            "http://gitlab.example.com/group/repo.git",
+            "https://gitlab.example.com"
+        ));
+        assert!(!url_matches_http_auth(
+            "http://127.0.0.1:9090/group/repo.git",
+            "http://127.0.0.1:8080"
+        ));
+        assert!(!url_matches_http_auth(
+            "https://example.com/gitlab-evil/repo.git",
+            "https://example.com/gitlab"
+        ));
+        assert!(!url_matches_http_auth(
+            "git@gitlab.example.com:group/repo.git",
+            "https://gitlab.example.com"
+        ));
+        assert!(!url_matches_http_auth(
+            "ssh://git@gitlab.example.com:22/group/repo.git",
+            "https://gitlab.example.com"
+        ));
+    }
+
+    #[test]
+    fn git_http_auth_debug_redacts_token() {
+        let auth = GitHttpAuth::new("https://gitlab.example.com", "glpat-secret-value");
+        let rendered = format!("{auth:?}");
+        assert!(!rendered.contains("glpat-secret-value"), "{rendered}");
+        assert!(rendered.contains("<redacted>"), "{rendered}");
+    }
+
+    #[test]
+    fn remote_url_gates_http_auth_per_repository() {
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "x-gitlab-tool-remote-auth-test-{}-{}",
+            std::process::id(),
+            nanos
+        ));
+        let matching_repo = base.join("gitlab-repo");
+        let third_party_repo = base.join("github-repo");
+        fs::create_dir_all(&matching_repo).unwrap();
+        fs::create_dir_all(&third_party_repo).unwrap();
+
+        let init_repo = |dir: &Path, url: &str| {
+            assert!(git_command().args(["init", "-q"]).current_dir(dir).status().unwrap().success());
+            assert!(
+                git_command()
+                    .args(["remote", "add", "origin", url])
+                    .current_dir(dir)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        init_repo(&matching_repo, "https://gitlab.example.com/group/demo.git");
+        init_repo(&third_party_repo, "https://github.com/other/demo.git");
+
+        let git = GitService::new();
+        let auth = GitHttpAuth::new("https://gitlab.example.com", "glpat-test-token");
+
+        let matching_url = git.remote_url(&matching_repo, "origin").unwrap();
+        let (extra, env, deny_prompt) = http_auth_args(Some(&matching_url), Some(&auth));
+        assert!(extra.iter().any(|arg| arg.starts_with("credential.https://gitlab.example.com.helper=")));
+        assert_eq!(env, Some(("X_GITLAB_TOOL_HTTP_TOKEN", "glpat-test-token")));
+        assert!(deny_prompt);
+
+        let third_party_url = git.remote_url(&third_party_repo, "origin").unwrap();
+        let (extra, env, deny_prompt) = http_auth_args(Some(&third_party_url), Some(&auth));
+        assert!(extra.is_empty());
+        assert!(env.is_none());
+        assert!(!deny_prompt);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

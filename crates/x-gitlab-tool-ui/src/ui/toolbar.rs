@@ -14,10 +14,10 @@
 //
 // See LICENSE, LICENSING.md, and LICENSE-COMMERCIAL.md for details.
 
-//! 顶部应用栏、视图切换、协议切换与头像菜单。
+//! 顶部自绘标题栏、视图切换、协议切换与头像菜单。
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, TitleBar};
 use gpui_kit::{
     Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, px, rgb,
@@ -26,25 +26,44 @@ use x_gitlab_tool::config::CloneProtocol;
 
 use crate::app;
 use crate::state::{AppState, Page, ViewMode};
+use crate::theme::TITLE_BAR_HEIGHT;
 use crate::ui::components::{
-    BG_TRACK, ON_PRIMARY_CONTAINER, OUTLINE_VARIANT, PRIMARY, PRIMARY_CONTAINER, RADIUS_PILL,
-    SURFACE, SURFACE_CONTAINER, TEXT, TEXT_SECONDARY,
+    BG_PAGE, BG_TRACK, ON_PRIMARY_CONTAINER, OUTLINE_VARIANT, PRIMARY, PRIMARY_CONTAINER,
+    RADIUS_PILL, SURFACE, SURFACE_CONTAINER, TEXT, TEXT_SECONDARY,
 };
 use crate::ui::profiles;
 
 pub fn render(state: &AppState, entity: &Entity<AppState>) -> Div {
+    let mut title = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .text_size(px(13.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(TEXT_SECONDARY))
+        .child("x-gitlab-tool");
+    if !cfg!(target_os = "macos") {
+        title = title.pl(px(16.0));
+    }
+
+    let title_bar = TitleBar::new()
+        .h(px(TITLE_BAR_HEIGHT))
+        .bg(rgb(BG_PAGE))
+        .border_b_0()
+        .child(title);
+
     let mut actions = div().flex().flex_row().items_center().gap_3();
 
     if state.page != Page::Profiles {
-        actions = actions.child(mode_switch(state, entity));
         if state.mode == ViewMode::Remote {
             actions = actions.child(protocol_switch(state, entity));
         }
+        actions = actions.child(mode_switch(state, entity));
     }
 
     actions = actions.child(avatar(state, entity));
 
-    div()
+    let action_bar = div()
         .flex()
         .flex_row()
         .items_center()
@@ -53,7 +72,15 @@ pub fn render(state: &AppState, entity: &Entity<AppState>) -> Div {
         .h(px(52.0))
         .px(px(28.0))
         .flex_shrink_0()
-        .child(actions)
+        .child(actions);
+
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .flex_shrink_0()
+        .child(title_bar)
+        .child(action_bar)
 }
 
 /// 一体式分段开关：本地仓库 | 远端仓库。
@@ -283,7 +310,9 @@ pub fn render_profile_menu(state: &AppState, entity: &Entity<AppState>) -> Div {
                         state.profile_menu_open = false;
                         cx.notify();
                     });
-                    app::load_remote_roots(&item_entity, cx);
+                    if item_entity.read(cx).mode == ViewMode::Remote {
+                        app::load_remote_roots(&item_entity, cx);
+                    }
                 }),
         );
     }

@@ -20,14 +20,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::{FocusHandle, Pixels, ScrollHandle, px};
+use gpui_kit::{FocusHandle, Pixels, ScrollHandle, point, px};
 use tokio::sync::mpsc::UnboundedSender;
 use x_gitlab_tool::config::CloneProtocol;
 use x_gitlab_tool::service::api::Project;
 use x_gitlab_tool::service::progress::CancelToken;
 
 use crate::app::UiInputs;
-use crate::console::{ConsoleBuffer, ConsoleLine};
+use crate::console::{ConsoleBuffer, ConsoleLine, ConsoleSearchMatch};
 use crate::db::{DbError, Profile, ProfileDraft, ProfileStore};
 use crate::gitlab::{RemoteNode, RemoteNodeKind, append_unique_nodes};
 use crate::local::{LocalNode, RepoStatus};
@@ -164,6 +164,7 @@ impl RemoteState {
 #[derive(Debug)]
 pub struct LocalState {
     pub root: Option<PathBuf>,
+    pub dir_history: Vec<PathBuf>,
     pub tree: Option<LocalNode>,
     pub scanning: bool,
     pub error: Option<String>,
@@ -181,6 +182,7 @@ impl Default for LocalState {
     fn default() -> Self {
         Self {
             root: None,
+            dir_history: Vec::new(),
             tree: None,
             scanning: false,
             error: None,
@@ -249,7 +251,7 @@ pub struct OperationState {
 impl Default for OperationState {
     fn default() -> Self {
         Self {
-            kind: OperationKind::CloneToLocal,
+            kind: OperationKind::Update,
             target_group: String::new(),
             target_directory: String::new(),
             branch: "*".to_string(),
@@ -328,10 +330,15 @@ pub struct AppState {
     pub remote_scroll: ScrollHandle,
     pub local: LocalState,
     pub local_scroll: ScrollHandle,
+    pub local_dir_scroll: ScrollHandle,
     pub collapsed_local: BTreeSet<String>,
     pub selection: SelectionState,
     pub operation: OperationState,
     pub console: ConsoleBuffer,
+    pub console_wrap: bool,
+    pub console_search_query: String,
+    pub console_search_matches: Vec<ConsoleSearchMatch>,
+    pub console_search_current: Option<usize>,
     pub console_scroll: ScrollHandle,
     pub console_auto_scroll: bool,
     pub console_last_max: Pixels,
@@ -345,6 +352,7 @@ pub struct AppState {
     pub inputs: Option<UiInputs>,
     pub profile_menu_open: bool,
     pub operation_menu_open: bool,
+    pub local_dir_menu_open: bool,
     pub profile_form_visible: bool,
     pub last_selection: String,
     pub copy_button_pressed: bool,
@@ -364,7 +372,7 @@ impl AppState {
             profiles: Vec::new(),
             active: None,
             tree_search: String::new(),
-            mode: ViewMode::Remote,
+            mode: ViewMode::Local,
             clone_protocol: CloneProtocol::Ssh,
             page: Page::Main,
             remote: RemoteState {
@@ -374,10 +382,15 @@ impl AppState {
             remote_scroll: ScrollHandle::default(),
             local: LocalState::default(),
             local_scroll: ScrollHandle::default(),
+            local_dir_scroll: ScrollHandle::default(),
             collapsed_local: BTreeSet::new(),
             selection: SelectionState::default(),
             operation: OperationState::default(),
             console: ConsoleBuffer::default(),
+            console_wrap: false,
+            console_search_query: String::new(),
+            console_search_matches: Vec::new(),
+            console_search_current: None,
             console_scroll: ScrollHandle::default(),
             console_auto_scroll: true,
             console_last_max: px(0.0),
@@ -391,11 +404,13 @@ impl AppState {
             inputs: Some(inputs),
             profile_menu_open: false,
             operation_menu_open: false,
+            local_dir_menu_open: false,
             profile_form_visible: false,
             last_selection: String::new(),
             copy_button_pressed: false,
         };
         let _ = state.refresh_profiles();
+        state.local.dir_history = state.store.list_local_dirs().unwrap_or_default();
         if let Some(active) = &state.active {
             state.clone_protocol = active.clone_protocol;
         }
@@ -431,14 +446,174 @@ impl AppState {
         self.active.as_ref()
     }
 
-    /// 统一把交互/异常信息写入控制台。
-    pub fn log_error(&mut self, message: impl Into<String>) {
-        self.console.push(ConsoleLine::stderr(message));
+    /// 向控制台追加一行，并在搜索激活时实时同步高亮命中列表。
+    pub fn push_console_line(&mut self, line: ConsoleLine) {
+        self.console.push(line);
+        if !self.console_search_query.is_empty() {
+            self.recompute_console_search_matches();
+        }
     }
 
-    /// 统一把一般交互信息写入控制台。
+    /// 统一把交互/异常信息写入控制台（红色）。
+    pub fn log_error(&mut self, message: impl Into<String>) {
+        self.push_console_line(ConsoleLine::stderr(message));
+    }
+
+    /// 统一把普通关键信息写入控制台（蓝色）。
     pub fn log_info(&mut self, message: impl Into<String>) {
-        self.console.push(ConsoleLine::info(message));
+        self.push_console_line(ConsoleLine::info(message));
+    }
+
+    /// 统一把提醒/警告类关键信息写入控制台（黄色）。
+    pub fn log_warning(&mut self, message: impl Into<String>) {
+        self.push_console_line(ConsoleLine::warning(message));
+    }
+
+    /// 统一把执行成功提示写入控制台（绿色）。
+    pub fn log_success(&mut self, message: impl Into<String>) {
+        self.push_console_line(ConsoleLine::success(message));
+    }
+
+    /// 回车提交控制台搜索：
+    /// - 关键词为空：清除高亮并恢复自动滚动；
+    /// - 关键词与当前一致：类似 Vim 连续回车，跳到下一处（`backwards=true` 时跳到上一处）；
+    /// - 关键词变化：重新检索所有命中并跳到首处（反向时跳到末处）。
+    pub fn submit_console_search(&mut self, query: String, backwards: bool) {
+        let trimmed = query.trim().to_string();
+        if trimmed.is_empty() {
+            self.clear_console_search();
+            return;
+        }
+        if trimmed == self.console_search_query {
+            if backwards {
+                self.console_search_prev();
+            } else {
+                self.console_search_next();
+            }
+            return;
+        }
+        self.console_search_query = trimmed;
+        self.console_search_matches = self.console.search_matches(&self.console_search_query);
+        if self.console_search_matches.is_empty() {
+            self.console_search_current = None;
+        } else {
+            let initial = if backwards {
+                self.console_search_matches.len() - 1
+            } else {
+                0
+            };
+            self.console_search_current = Some(initial);
+            self.scroll_to_active_console_match();
+        }
+    }
+
+    /// 跳到下一个匹配（循环跳转，类似 Vim `n`）。
+    pub fn console_search_next(&mut self) {
+        let total = self.console_search_matches.len();
+        if total == 0 {
+            self.console_search_current = None;
+            return;
+        }
+        let next = match self.console_search_current {
+            Some(index) => (index + 1) % total,
+            None => 0,
+        };
+        self.console_search_current = Some(next);
+        self.scroll_to_active_console_match();
+    }
+
+    /// 跳到上一个匹配（循环跳转，类似 Vim `N`）。
+    pub fn console_search_prev(&mut self) {
+        let total = self.console_search_matches.len();
+        if total == 0 {
+            self.console_search_current = None;
+            return;
+        }
+        let prev = match self.console_search_current {
+            Some(0) | None => total - 1,
+            Some(index) => index - 1,
+        };
+        self.console_search_current = Some(prev);
+        self.scroll_to_active_console_match();
+    }
+
+    /// 切换控制台自动折行（Wrap）与横向滚动模式。
+    pub fn toggle_console_wrap(&mut self) {
+        self.console_wrap = !self.console_wrap;
+        let current = self.console_scroll.offset();
+        self.console_scroll.set_offset(point(px(0.0), current.y));
+    }
+
+    /// 清除控制台搜索高亮并恢复自动滚动到底部。
+    pub fn clear_console_search(&mut self) {
+        self.console_search_query.clear();
+        self.console_search_matches.clear();
+        self.console_search_current = None;
+        self.console_auto_scroll = true;
+        let current = self.console_scroll.offset();
+        self.console_scroll.set_offset(point(px(0.0), current.y));
+        self.console_scroll.scroll_to_bottom();
+    }
+
+    /// 当前激活的搜索命中项。
+    pub fn active_console_match(&self) -> Option<&ConsoleSearchMatch> {
+        let index = self.console_search_current?;
+        self.console_search_matches.get(index)
+    }
+
+    fn recompute_console_search_matches(&mut self) {
+        self.console_search_matches = self.console.search_matches(&self.console_search_query);
+        let total = self.console_search_matches.len();
+        self.console_search_current = if total == 0 {
+            None
+        } else {
+            Some(self.console_search_current.unwrap_or(0).min(total - 1))
+        };
+    }
+
+    /// 滚动控制台使当前激活的搜索命中项居中可见（支持非折行横向定位与折行纵向定位）。
+    pub fn scroll_to_active_console_match(&mut self) {
+        self.console_auto_scroll = false;
+        let Some(matched) = self.active_console_match().cloned() else {
+            return;
+        };
+        let line_index = matched.line_index;
+        let Some(line) = self.console.lines().get(line_index) else {
+            return;
+        };
+        let formatted = line.formatted();
+        let total_cols = crate::console::display_columns(&formatted).max(1) as f32;
+        let prefix_cols =
+            crate::console::display_columns(&formatted[..matched.byte_range.start]) as f32;
+        let match_cols =
+            crate::console::display_columns(&formatted[matched.byte_range.clone()]).max(1) as f32;
+        let ratio = ((prefix_cols + match_cols * 0.5) / total_cols).clamp(0.0, 1.0);
+
+        let viewport = self.console_scroll.bounds();
+        if viewport.size.height > px(0.0)
+            && let Some(item_bounds) = self.console_scroll.bounds_for_item(line_index)
+        {
+            if self.console_wrap {
+                let sub_y = if item_bounds.size.height > viewport.size.height {
+                    item_bounds.size.height * ratio
+                } else {
+                    item_bounds.size.height * 0.5
+                };
+                let target_y =
+                    viewport.top() + viewport.size.height * 0.5 - (item_bounds.top() + sub_y);
+                self.console_scroll.set_offset(point(px(0.0), target_y));
+            } else {
+                let target_y = viewport.top()
+                    + (viewport.size.height - item_bounds.size.height) * 0.5
+                    - item_bounds.top();
+                let match_center_x = item_bounds.left() + item_bounds.size.width * ratio;
+                let target_x =
+                    (viewport.left() + viewport.size.width * 0.5 - match_center_x).min(px(0.0));
+                self.console_scroll.set_offset(point(target_x, target_y));
+            }
+        } else {
+            self.console_scroll.scroll_to_item(line_index);
+        }
     }
 
     /// 顶部“项目”栏显示的地址：远端为当前钻取的 group 或根地址，本地为根目录。
@@ -591,6 +766,8 @@ impl AppState {
             return;
         }
         self.mode = mode;
+        self.local_dir_menu_open = false;
+        self.operation_menu_open = false;
         self.selection.clear();
         self.remote.selected_group_ids.clear();
         self.operation.confirm = None;
@@ -598,6 +775,31 @@ impl AppState {
             ViewMode::Remote => OperationKind::CloneToLocal,
             ViewMode::Local => OperationKind::Update,
         };
+    }
+
+    /// 记录并置顶打开过的本地目录。
+    pub fn record_local_dir(&mut self, path: &std::path::Path) {
+        if let Err(error) = self.store.record_local_dir(path) {
+            self.log_error(format!("保存历史目录失败: {error}"));
+            self.local.dir_history.retain(|item| item != path);
+            self.local.dir_history.insert(0, path.to_path_buf());
+            return;
+        }
+        self.local.dir_history = self.store.list_local_dirs().unwrap_or_else(|_| {
+            let mut next = self.local.dir_history.clone();
+            next.retain(|item| item != path);
+            next.insert(0, path.to_path_buf());
+            next
+        });
+    }
+
+    /// 从历史目录列表中删除指定目录。
+    pub fn delete_local_dir(&mut self, path: &std::path::Path) {
+        if let Err(error) = self.store.delete_local_dir(path) {
+            self.log_error(format!("删除历史目录失败: {error}"));
+            return;
+        }
+        self.local.dir_history.retain(|item| item != path);
     }
 
     pub fn set_operation_kind(&mut self, kind: OperationKind) {
@@ -758,7 +960,11 @@ impl AppState {
                 } else {
                     self.local.reload_repo_statuses = true;
                 }
-                self.log_info(format!("本地扫描完成：发现 {count} 个 git 项目"));
+                if count > 0 {
+                    self.log_success(format!("本地扫描完成：发现 {count} 个 git 项目"));
+                } else {
+                    self.log_warning("本地扫描完成：未发现 git 项目");
+                }
             }
             UiEvent::LocalFailed(message) => {
                 self.local.scanning = false;
@@ -796,13 +1002,22 @@ impl AppState {
                 match result {
                     Ok(outcome) => {
                         self.operation.last_outcome = Some(outcome);
-                        self.console.push(ConsoleLine::info(format!(
+                        let summary = format!(
                             "操作完成: 成功 {} / 失败 {}",
                             outcome.success, outcome.failed
-                        )));
+                        );
+                        if outcome.failed == 0 && outcome.success > 0 {
+                            self.log_success(summary);
+                        } else if outcome.success == 0 && outcome.failed > 0 {
+                            self.log_error(summary);
+                        } else if outcome.success > 0 && outcome.failed > 0 {
+                            self.log_warning(summary);
+                        } else {
+                            self.log_info(summary);
+                        }
                     }
                     Err(message) => {
-                        self.console.push(ConsoleLine::stderr(message));
+                        self.log_error(message);
                     }
                 }
             }
@@ -824,11 +1039,11 @@ impl AppState {
                     }
                     _ => {}
                 }
-                self.console.push(ConsoleLine::info("操作已停止"));
+                self.log_warning("操作已停止");
             }
             UiEvent::ConsoleExported(result) => match result {
                 Ok(path) => {
-                    self.log_info(format!("已导出日志到: {}", path.display()));
+                    self.log_success(format!("已导出日志到: {}", path.display()));
                 }
                 Err(message) => {
                     self.log_error(format!("导出日志失败: {message}"));
@@ -893,17 +1108,22 @@ impl AppState {
             profiles: Vec::new(),
             active: None,
             tree_search: String::new(),
-            mode: ViewMode::Remote,
+            mode: ViewMode::Local,
             clone_protocol: CloneProtocol::Ssh,
             page: Page::Main,
             remote: RemoteState::default(),
             remote_scroll: ScrollHandle::default(),
             local: LocalState::default(),
             local_scroll: ScrollHandle::default(),
+            local_dir_scroll: ScrollHandle::default(),
             collapsed_local: BTreeSet::new(),
             selection: SelectionState::default(),
             operation: OperationState::default(),
             console: ConsoleBuffer::default(),
+            console_wrap: false,
+            console_search_query: String::new(),
+            console_search_matches: Vec::new(),
+            console_search_current: None,
             console_scroll: ScrollHandle::default(),
             console_auto_scroll: true,
             console_last_max: px(0.0),
@@ -917,6 +1137,7 @@ impl AppState {
             inputs: None,
             profile_menu_open: false,
             operation_menu_open: false,
+            local_dir_menu_open: false,
             profile_form_visible: false,
             last_selection: String::new(),
             copy_button_pressed: false,
@@ -1317,6 +1538,7 @@ mod tests {
     #[test]
     fn remote_drill_down_and_navigate_up_updates_project_label_and_ignores_stale() {
         let mut state = AppState::test_default();
+        state.set_mode(ViewMode::Remote);
         state.active = Some(Profile {
             id: 1,
             name: "work".into(),
@@ -1451,6 +1673,93 @@ mod tests {
         assert!(!is_scroll_near_bottom(-300.0, 400.0, 64.0));
         assert!(is_scroll_near_bottom(-350.0, 400.0, 64.0));
         assert!(is_scroll_near_bottom(-400.0, 400.0, 64.0));
+    }
+
+    #[test]
+    fn operation_finished_summary_uses_semantic_console_streams() {
+        use crate::console::ConsoleStream;
+
+        let mut state = AppState::test_default();
+        state.handle_event(UiEvent::OperationFinished(Ok(OperationOutcome {
+            success: 10,
+            failed: 0,
+        })));
+        assert_eq!(
+            state.console.lines().last().unwrap().stream,
+            ConsoleStream::Success
+        );
+
+        state.handle_event(UiEvent::OperationFinished(Ok(OperationOutcome {
+            success: 8,
+            failed: 2,
+        })));
+        assert_eq!(
+            state.console.lines().last().unwrap().stream,
+            ConsoleStream::Warning
+        );
+
+        state.handle_event(UiEvent::OperationFinished(Ok(OperationOutcome {
+            success: 0,
+            failed: 2,
+        })));
+        assert_eq!(
+            state.console.lines().last().unwrap().stream,
+            ConsoleStream::Stderr
+        );
+
+        state.submit_console_search("  失败 ".to_string(), false);
+        assert_eq!(state.console_search_query, "失败");
+        assert_eq!(state.console_search_matches.len(), 3);
+        assert_eq!(state.console_search_current, Some(0));
+        assert!(!state.console_auto_scroll);
+
+        // 连续回车 / next 循环跳转
+        state.submit_console_search("失败".to_string(), false);
+        assert_eq!(state.console_search_current, Some(1));
+        state.console_search_next();
+        assert_eq!(state.console_search_current, Some(2));
+        state.console_search_next();
+        assert_eq!(state.console_search_current, Some(0));
+
+        // Shift+Enter / prev 反向循环跳转
+        state.console_search_prev();
+        assert_eq!(state.console_search_current, Some(2));
+        state.submit_console_search("失败".to_string(), true);
+        assert_eq!(state.console_search_current, Some(1));
+
+        state.clear_console_search();
+        assert!(state.console_search_query.is_empty());
+        assert!(state.console_search_matches.is_empty());
+        assert_eq!(state.console_search_current, None);
+        assert!(state.console_auto_scroll);
+
+        assert!(!state.console_wrap);
+        state.toggle_console_wrap();
+        assert!(state.console_wrap);
+        state.toggle_console_wrap();
+        assert!(!state.console_wrap);
+    }
+
+    #[test]
+    fn default_mode_is_local_and_dir_history_updates_and_deletes() {
+        let mut state = AppState::test_default();
+        assert_eq!(state.mode, ViewMode::Local);
+        assert_eq!(state.operation.kind, OperationKind::Update);
+        assert!(state.local.dir_history.is_empty());
+
+        let dir_a = PathBuf::from("/tmp/ws-a");
+        let dir_b = PathBuf::from("/tmp/ws-b");
+        state.record_local_dir(&dir_a);
+        state.record_local_dir(&dir_b);
+        assert_eq!(state.local.dir_history, vec![dir_b.clone(), dir_a.clone()]);
+
+        // 再次打开已有目录应置顶
+        state.record_local_dir(&dir_a);
+        assert_eq!(state.local.dir_history, vec![dir_a.clone(), dir_b.clone()]);
+
+        // 删除单个历史目录
+        state.delete_local_dir(&dir_a);
+        assert_eq!(state.local.dir_history, vec![dir_b]);
     }
 
     impl RemoteState {

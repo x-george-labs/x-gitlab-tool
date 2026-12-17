@@ -17,7 +17,7 @@
 //! 操作执行器：用 `spawn_blocking` 调用核心 workflow 并汇总成功/失败。
 
 use x_gitlab_tool::config::{CloneProtocol, GitLabSettings};
-use x_gitlab_tool::service::git::GitIdentity;
+use x_gitlab_tool::service::git::{GitHttpAuth, GitIdentity};
 use x_gitlab_tool::workflow::{
     BranchOutcome, CheckoutOutcome, CheckoutRequest, CloneOutcome, CloneRequest, ExecReposOutcome,
     ExecReposRequest, ForkOutcome, ForkRequest, SetCommitIdentityOutcome, SetCommitIdentityRequest,
@@ -113,7 +113,7 @@ impl OperationRunner {
                     repos,
                     branches,
                     identity: None,
-                    http_token: Some(profile.auth_key.clone()),
+                    http_auth: Some(GitHttpAuth::new(&profile.repo_url, &profile.auth_key)),
                 };
                 let result = tokio::task::spawn_blocking(move || {
                     let mut progress = progress;

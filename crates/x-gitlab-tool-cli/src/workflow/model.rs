@@ -22,7 +22,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::service::api::Project;
-use crate::service::git::{GitCommandResult, GitError, GitIdentity};
+use crate::service::git::{GitCommandResult, GitError, GitHttpAuth, GitIdentity};
 
 /// init 的输入：仓库父目录、需 checkout 的分支、GitLab 分组。
 #[derive(Debug)]
@@ -157,8 +157,8 @@ pub struct UpdateReposRequest {
     pub branches: Vec<String>,
     /// 仅初始化拉取时注入；其他操作沿用仓库已有 git 身份。
     pub identity: Option<GitIdentity>,
-    /// HTTP(S) 拉取使用的 GitLab 令牌；SSH 或无需认证时为 `None`。
-    pub http_token: Option<String>,
+    /// 限定目标站点的 HTTP(S) 认证凭据；仅在仓库远端与 `base_url` 同源时生效。
+    pub http_auth: Option<GitHttpAuth>,
 }
 
 /// 更新本地仓库的结果。
