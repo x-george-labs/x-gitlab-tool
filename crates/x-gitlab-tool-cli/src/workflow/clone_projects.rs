@@ -82,9 +82,9 @@ pub fn clone_projects(
                     emit_clone_result(
                         progress,
                         &project.path_with_namespace,
-                        "克隆",
+                        crate::i18n::translate("action_clone"),
                         false,
-                        Some("目标目录已存在且不是 git 仓库".to_string()),
+                        Some(crate::i18n::translate("err_target_dir_not_repo").to_string()),
                     );
                     outcome.failed.push(RepoFailure {
                         url,
@@ -141,7 +141,7 @@ fn emit_clone_result(
         return;
     }
     progress.emit(ProgressEvent::ItemFinished {
-        action: "拉取",
+        action: crate::i18n::translate("action_pull"),
         target: project.to_string(),
         detail: Some(detail.to_string()),
         success,
@@ -186,7 +186,13 @@ fn clone_fresh(
         .unwrap_or_else(|| root.to_path_buf());
     if let Err(source) = fs::create_dir_all(&parent) {
         let err = format!("failed to create {}: {source}", parent.display());
-        emit_clone_result(progress, project_name, "克隆", false, Some(err.clone()));
+        emit_clone_result(
+            progress,
+            project_name,
+            crate::i18n::translate("action_clone"),
+            false,
+            Some(err.clone()),
+        );
         outcome.failed.push(RepoFailure {
             url: url.to_string(),
             code: None,
@@ -200,25 +206,24 @@ fn clone_fresh(
         .unwrap_or("repo")
         .to_string();
 
-    match git.clone_into(
-        &parent,
-        &dir_name,
-        url,
-        Some(identity),
-        http_auth,
-        progress,
-    ) {
+    match git.clone_into(&parent, &dir_name, url, Some(identity), http_auth, progress) {
         Ok(result) if result.success => {
             let _ = git.set_config(target, "user.name", &identity.name, progress);
             let _ = git.set_config(target, "user.email", &identity.email, progress);
-            emit_clone_result(progress, project_name, "克隆", true, None);
+            emit_clone_result(
+                progress,
+                project_name,
+                crate::i18n::translate("action_clone"),
+                true,
+                None,
+            );
             outcome.cloned.push(target.to_path_buf());
         }
         Ok(result) => {
             emit_clone_result(
                 progress,
                 project_name,
-                "克隆",
+                crate::i18n::translate("action_clone"),
                 false,
                 first_error_line(&result.stderr),
             );
@@ -230,7 +235,13 @@ fn clone_fresh(
         }
         Err(error) => {
             let err = error.to_string();
-            emit_clone_result(progress, project_name, "克隆", false, Some(err.clone()));
+            emit_clone_result(
+                progress,
+                project_name,
+                crate::i18n::translate("action_clone"),
+                false,
+                Some(err.clone()),
+            );
             outcome.failed.push(RepoFailure {
                 url: url.to_string(),
                 code: None,
@@ -261,9 +272,9 @@ fn update_existing(
         emit_clone_result(
             progress,
             project_name,
-            "更新",
+            crate::i18n::translate("action_update"),
             false,
-            Some("项目没有默认分支".to_string()),
+            Some(crate::i18n::translate("err_no_default_branch").to_string()),
         );
         outcome.failed.push(RepoFailure {
             url: url.to_string(),
@@ -279,7 +290,7 @@ fn update_existing(
             emit_clone_result(
                 progress,
                 project_name,
-                "更新",
+                crate::i18n::translate("action_update"),
                 false,
                 first_error_line(&result.stderr),
             );
@@ -292,7 +303,13 @@ fn update_existing(
         }
         Err(error) => {
             let err = error.to_string();
-            emit_clone_result(progress, project_name, "更新", false, Some(err.clone()));
+            emit_clone_result(
+                progress,
+                project_name,
+                crate::i18n::translate("action_update"),
+                false,
+                Some(err.clone()),
+            );
             outcome.failed.push(RepoFailure {
                 url: url.to_string(),
                 code: None,
@@ -308,7 +325,7 @@ fn update_existing(
             emit_clone_result(
                 progress,
                 project_name,
-                "更新",
+                crate::i18n::translate("action_update"),
                 false,
                 first_error_line(&result.stderr),
             );
@@ -321,7 +338,13 @@ fn update_existing(
         }
         Err(error) => {
             let err = error.to_string();
-            emit_clone_result(progress, project_name, "更新", false, Some(err.clone()));
+            emit_clone_result(
+                progress,
+                project_name,
+                crate::i18n::translate("action_update"),
+                false,
+                Some(err.clone()),
+            );
             outcome.failed.push(RepoFailure {
                 url: url.to_string(),
                 code: None,
@@ -340,14 +363,20 @@ fn update_existing(
         progress,
     ) {
         Ok(result) if result.success => {
-            emit_clone_result(progress, project_name, "更新", true, None);
+            emit_clone_result(
+                progress,
+                project_name,
+                crate::i18n::translate("action_update"),
+                true,
+                None,
+            );
             outcome.updated.push(target.to_path_buf());
         }
         Ok(result) => {
             emit_clone_result(
                 progress,
                 project_name,
-                "更新",
+                crate::i18n::translate("action_update"),
                 false,
                 first_error_line(&result.stderr),
             );
@@ -359,7 +388,13 @@ fn update_existing(
         }
         Err(error) => {
             let err = error.to_string();
-            emit_clone_result(progress, project_name, "更新", false, Some(err.clone()));
+            emit_clone_result(
+                progress,
+                project_name,
+                crate::i18n::translate("action_update"),
+                false,
+                Some(err.clone()),
+            );
             outcome.failed.push(RepoFailure {
                 url: url.to_string(),
                 code: None,

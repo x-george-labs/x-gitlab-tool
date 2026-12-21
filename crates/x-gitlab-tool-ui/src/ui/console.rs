@@ -58,9 +58,7 @@ pub fn copy_or_export_text(
     if exceeds_clipboard_limit(text.len()) {
         let size = format_byte_size(text.len());
         entity.update(cx, |state, cx| {
-            state.log_warning(format!(
-                "文本过大（{size}），将导出为 .txt 文件，请选择存储位置"
-            ));
+            state.log_warning(crate::tr!("console_text_too_large", size));
             cx.notify();
         });
         prompt_and_export(ExportPayload::Text(text), entity, window, cx);
@@ -70,11 +68,7 @@ pub fn copy_or_export_text(
 }
 
 /// 复制全部控制台日志；若总大小超过剪贴板安全上限，则流式导出为 `.txt`。
-pub fn copy_or_export_all_console(
-    entity: &Entity<AppState>,
-    window: &mut Window,
-    cx: &mut App,
-) {
+pub fn copy_or_export_all_console(entity: &Entity<AppState>, window: &mut Window, cx: &mut App) {
     let total_bytes = entity.read(cx).console.total_formatted_bytes();
     if total_bytes == 0 {
         return;
@@ -83,9 +77,7 @@ pub fn copy_or_export_all_console(
         let lines = entity.read(cx).console.snapshot_lines();
         let size = format_byte_size(total_bytes);
         entity.update(cx, |state, cx| {
-            state.log_warning(format!(
-                "控制台日志过大（{size}），将导出为 .txt 文件，请选择存储位置"
-            ));
+            state.log_warning(crate::tr!("console_log_too_large", size));
             cx.notify();
         });
         prompt_and_export(ExportPayload::Lines(lines), entity, window, cx);
@@ -122,9 +114,10 @@ fn prompt_and_export(
                     let event = match result {
                         Ok(Ok(())) => UiEvent::ConsoleExported(Ok(path)),
                         Ok(Err(error)) => UiEvent::ConsoleExported(Err(error.to_string())),
-                        Err(error) => {
-                            UiEvent::ConsoleExported(Err(format!("export task failed: {error}")))
-                        }
+                        Err(error) => UiEvent::ConsoleExported(Err(crate::tr!(
+                            "console_err_export_task_failed",
+                            error
+                        ))),
                     };
                     let _ = event_tx.send(event);
                 });
@@ -132,7 +125,7 @@ fn prompt_and_export(
             Ok(Ok(None)) => {
                 cx.update(|_, app| {
                     entity.update(app, |state, cx| {
-                        state.log_warning("已取消导出日志");
+                        state.log_warning(crate::tr!("log_export_cancelled"));
                         cx.notify();
                     });
                 })
@@ -141,7 +134,10 @@ fn prompt_and_export(
             Ok(Err(error)) => {
                 cx.update(|_, app| {
                     entity.update(app, |state, cx| {
-                        state.log_error(format!("选择导出路径失败: {error:?}"));
+                        state.log_error(crate::tr!(
+                            "console_err_select_export_path",
+                            format!("{error:?}")
+                        ));
                         cx.notify();
                     });
                 })
@@ -292,29 +288,28 @@ pub fn render(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) ->
             // 折行模式下借助 on_reveal 将超长折行日志中的精确命中子行居中到视口；
             // 非折行模式下由 scroll_to_active_console_match 直接同步控制 X/Y 居中偏移。
             if wrap
-                && let Some((active_range, _)) =
-                    line_hits.iter().find(|(_, is_active)| *is_active)
+                && let Some((active_range, _)) = line_hits.iter().find(|(_, is_active)| *is_active)
             {
                 let reveal_handle = state.console_scroll.clone();
-                text = text
-                    .reveal_range(active_range.clone())
-                    .on_reveal(move |line_bounds, _, _| {
-                        let viewport = reveal_handle.bounds();
-                        if viewport.size.height <= px(0.0) {
-                            return;
-                        }
-                        if line_bounds.top() < viewport.top() + px(8.0)
-                            || line_bounds.bottom() > viewport.bottom() - px(8.0)
-                        {
-                            let desired_top = viewport.top()
-                                + (viewport.size.height - line_bounds.size.height) * 0.5;
-                            let current = reveal_handle.offset();
-                            reveal_handle.set_offset(point(
-                                px(0.0),
-                                current.y + (desired_top - line_bounds.top()),
-                            ));
-                        }
-                    });
+                text =
+                    text.reveal_range(active_range.clone())
+                        .on_reveal(move |line_bounds, _, _| {
+                            let viewport = reveal_handle.bounds();
+                            if viewport.size.height <= px(0.0) {
+                                return;
+                            }
+                            if line_bounds.top() < viewport.top() + px(8.0)
+                                || line_bounds.bottom() > viewport.bottom() - px(8.0)
+                            {
+                                let desired_top = viewport.top()
+                                    + (viewport.size.height - line_bounds.size.height) * 0.5;
+                                let current = reveal_handle.offset();
+                                reveal_handle.set_offset(point(
+                                    px(0.0),
+                                    current.y + (desired_top - line_bounds.top()),
+                                ));
+                            }
+                        });
             }
         }
 
@@ -411,11 +406,12 @@ pub fn render(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) ->
             }
         });
     if let Some(focus) = state.console_focus.clone() {
-        scroll_area = scroll_area
-            .track_focus(&focus)
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+        scroll_area = scroll_area.track_focus(&focus).on_mouse_down(
+            MouseButton::Left,
+            move |_, window, cx| {
                 window.focus(&focus, cx);
-            });
+            },
+        );
     }
 
     let scrollbar_axis = if wrap {
@@ -438,16 +434,16 @@ pub fn render(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) ->
         && state.last_selection.is_empty()
         && exceeds_clipboard_limit(state.console.total_formatted_bytes());
     let copy_tooltip = if total_too_large {
-        "日志较大，点击将导出为 .txt 文件"
+        crate::tr!("console_copy_tooltip_large")
     } else {
-        "复制选中内容或全部日志（过大时自动导出 .txt）"
+        crate::tr!("console_copy_tooltip")
     };
     let copy_down_entity = entity.clone();
     let copy_entity = entity.clone();
     let copy = action_button(
         ElementId::Name("console-copy".into()),
         IconName::Copy,
-        "复制",
+        crate::i18n::tr("console_copy"),
         copy_enabled,
         move |_, window, cx| {
             let current = gpui_kit::base::TextSelection::selected_text(window, cx);
@@ -465,7 +461,7 @@ pub fn render(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) ->
             copy_entity.update(cx, |_, cx| cx.notify());
         },
     )
-    .tooltip(move |window, cx| Tooltip::new(copy_tooltip).build(window, cx))
+    .tooltip(move |window, cx| Tooltip::new(copy_tooltip.clone()).build(window, cx))
     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
         copy_down_entity.update(cx, |state, _| {
             state.copy_button_pressed = true;
@@ -477,7 +473,7 @@ pub fn render(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) ->
     let clear = action_button(
         ElementId::Name("console-clear".into()),
         IconName::Eraser,
-        "清空",
+        crate::i18n::tr("console_clear"),
         true,
         move |_, window, cx| {
             clear_search.update(cx, |input, cx| {
@@ -498,7 +494,7 @@ pub fn render(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) ->
     let prev_btn = nav_icon_button(
         ElementId::Name("console-search-prev".into()),
         IconName::ArrowUp,
-        "上一个匹配（Shift+Enter 或控制台内按 N）",
+        crate::i18n::tr("console_prev_tooltip"),
         total_matches > 0,
         move |_, _, cx| {
             prev_entity.update(cx, |state, cx| {
@@ -512,7 +508,7 @@ pub fn render(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) ->
     let next_btn = nav_icon_button(
         ElementId::Name("console-search-next".into()),
         IconName::ArrowDown,
-        "下一个匹配（Enter 或控制台内按 n）",
+        crate::i18n::tr("console_next_tooltip"),
         total_matches > 0,
         move |_, _, cx| {
             next_entity.update(cx, |state, cx| {
@@ -524,14 +520,14 @@ pub fn render(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) ->
 
     let wrap_entity = entity.clone();
     let wrap_tooltip = if wrap {
-        "自动折行已开启（点击切换为横向滚动）"
+        crate::tr!("console_wrap_on_tooltip")
     } else {
-        "自动折行已关闭（点击开启自动折行）"
+        crate::tr!("console_wrap_off_tooltip")
     };
     let wrap_btn = toggle_button(
         ElementId::Name("console-wrap".into()),
         IconName::TextWrap,
-        "折行",
+        crate::i18n::tr("console_wrap"),
         wrap,
         move |_, window, cx| {
             wrap_entity.update(cx, |state, cx| {
@@ -549,12 +545,12 @@ pub fn render(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) ->
             });
         },
     )
-    .tooltip(move |window, cx| Tooltip::new(wrap_tooltip).build(window, cx));
+    .tooltip(move |window, cx| Tooltip::new(wrap_tooltip.clone()).build(window, cx));
 
     let (dot, status) = match state.operation.status {
-        OperationStatus::Running => (LOG_GREEN, "实时"),
-        OperationStatus::Stopping => (LOG_YELLOW, "停止中"),
-        OperationStatus::Idle => (TEXT_TERTIARY, "就绪"),
+        OperationStatus::Running => (LOG_GREEN, crate::tr!("console_status_live")),
+        OperationStatus::Stopping => (LOG_YELLOW, crate::tr!("console_status_stopping")),
+        OperationStatus::Idle => (TEXT_TERTIARY, crate::tr!("console_status_ready")),
     };
 
     let mut controls = div().flex().flex_row().items_center().gap_1();
@@ -624,7 +620,7 @@ pub fn render(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) ->
                             .text_color(rgb(TEXT))
                             .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("执行日志"),
+                            .child(crate::tr!("console_title")),
                     )
                     .child(div().size(px(6.0)).rounded(px(3.0)).bg(rgb(dot)))
                     .child(
@@ -671,13 +667,13 @@ fn empty_state() -> Div {
                 .text_size(px(12.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(TEXT))
-                .child("暂无日志"),
+                .child(crate::tr!("console_empty_title")),
         )
         .child(
             div()
                 .text_size(px(11.5))
                 .text_color(rgb(TEXT_TERTIARY))
-                .child("执行操作后将在此显示实时输出"),
+                .child(crate::tr!("console_empty_subtitle")),
         )
 }
 

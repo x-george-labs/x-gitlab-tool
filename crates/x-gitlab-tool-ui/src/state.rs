@@ -633,7 +633,7 @@ impl AppState {
                 .root
                 .as_ref()
                 .map(|path| path.display().to_string())
-                .unwrap_or_else(|| "未选择本地目录".to_string()),
+                .unwrap_or_else(|| crate::tr!("label_no_local_dir")),
         }
     }
 
@@ -685,7 +685,11 @@ impl AppState {
                         .as_ref()
                         .is_some_and(|group| group.id == group_id)
                 {
-                    return Some((node.next_subgroup_page, node.next_project_page, node.loading));
+                    return Some((
+                        node.next_subgroup_page,
+                        node.next_project_page,
+                        node.loading,
+                    ));
                 }
                 if let Some(found) = find(&node.children, group_id) {
                     return Some(found);
@@ -780,7 +784,7 @@ impl AppState {
     /// 记录并置顶打开过的本地目录。
     pub fn record_local_dir(&mut self, path: &std::path::Path) {
         if let Err(error) = self.store.record_local_dir(path) {
-            self.log_error(format!("保存历史目录失败: {error}"));
+            self.log_error(crate::tr!("log_save_dir_history_failed", error));
             self.local.dir_history.retain(|item| item != path);
             self.local.dir_history.insert(0, path.to_path_buf());
             return;
@@ -796,7 +800,7 @@ impl AppState {
     /// 从历史目录列表中删除指定目录。
     pub fn delete_local_dir(&mut self, path: &std::path::Path) {
         if let Err(error) = self.store.delete_local_dir(path) {
-            self.log_error(format!("删除历史目录失败: {error}"));
+            self.log_error(crate::tr!("log_delete_dir_history_failed", error));
             return;
         }
         self.local.dir_history.retain(|item| item != path);
@@ -961,9 +965,9 @@ impl AppState {
                     self.local.reload_repo_statuses = true;
                 }
                 if count > 0 {
-                    self.log_success(format!("本地扫描完成：发现 {count} 个 git 项目"));
+                    self.log_success(crate::tr!("log_local_scan_found", count));
                 } else {
-                    self.log_warning("本地扫描完成：未发现 git 项目");
+                    self.log_warning(crate::tr!("log_local_scan_empty"));
                 }
             }
             UiEvent::LocalFailed(message) => {
@@ -1002,10 +1006,8 @@ impl AppState {
                 match result {
                     Ok(outcome) => {
                         self.operation.last_outcome = Some(outcome);
-                        let summary = format!(
-                            "操作完成: 成功 {} / 失败 {}",
-                            outcome.success, outcome.failed
-                        );
+                        let summary =
+                            crate::tr!("log_operation_summary", outcome.success, outcome.failed);
                         if outcome.failed == 0 && outcome.success > 0 {
                             self.log_success(summary);
                         } else if outcome.success == 0 && outcome.failed > 0 {
@@ -1039,14 +1041,14 @@ impl AppState {
                     }
                     _ => {}
                 }
-                self.log_warning("操作已停止");
+                self.log_warning(crate::tr!("log_operation_stopped"));
             }
             UiEvent::ConsoleExported(result) => match result {
                 Ok(path) => {
-                    self.log_success(format!("已导出日志到: {}", path.display()));
+                    self.log_success(crate::tr!("log_logs_exported", path.display()));
                 }
                 Err(message) => {
-                    self.log_error(format!("导出日志失败: {message}"));
+                    self.log_error(crate::tr!("log_export_logs_failed", message));
                 }
             },
         }
@@ -1454,7 +1456,9 @@ mod tests {
     #[test]
     fn console_exported_event_logs_result() {
         let mut state = AppState::test_default();
-        state.handle_event(UiEvent::ConsoleExported(Ok(PathBuf::from("C:/tmp/log.txt"))));
+        state.handle_event(UiEvent::ConsoleExported(Ok(PathBuf::from(
+            "C:/tmp/log.txt",
+        ))));
         assert!(
             state
                 .console
@@ -1465,7 +1469,9 @@ mod tests {
                 .contains("C:/tmp/log.txt")
         );
 
-        state.handle_event(UiEvent::ConsoleExported(Err("permission denied".to_string())));
+        state.handle_event(UiEvent::ConsoleExported(Err(
+            "permission denied".to_string()
+        )));
         assert!(
             state
                 .console
@@ -1572,7 +1578,10 @@ mod tests {
             request_seq: seq1,
             reset: false,
             nodes: build_top_level_nodes(
-                vec![sample_group(9, "other", None), sample_group(12, "zeta", None)],
+                vec![
+                    sample_group(9, "other", None),
+                    sample_group(12, "zeta", None),
+                ],
                 Vec::new(),
             ),
             pager: RemoteListPager::Roots {

@@ -51,24 +51,26 @@ pub struct ProfileForm {
 pub fn validate_profile_form(form: &ProfileForm) -> Result<ProfileDraft, DbError> {
     let name = form.name.trim();
     if name.is_empty() {
-        return Err(DbError::Invalid("name is empty".to_string()));
+        return Err(DbError::Invalid(crate::tr!("err_profile_name_empty")));
     }
     let repo_url = form.repo_url.trim().trim_end_matches('/');
     if !(repo_url.starts_with("http://") || repo_url.starts_with("https://")) {
-        return Err(DbError::Invalid(
-            "repo_url must start with http:// or https://".to_string(),
-        ));
+        return Err(DbError::Invalid(crate::tr!("err_profile_repo_url_invalid")));
     }
     if form.auth_key.trim().is_empty() {
-        return Err(DbError::Invalid("auth_key is empty".to_string()));
+        return Err(DbError::Invalid(crate::tr!("err_profile_auth_key_empty")));
     }
     let commit_name = form.commit_name.trim();
     if commit_name.is_empty() {
-        return Err(DbError::Invalid("commit_name is empty".to_string()));
+        return Err(DbError::Invalid(crate::tr!(
+            "err_profile_commit_name_empty"
+        )));
     }
     let commit_email = form.commit_email.trim();
     if commit_email.is_empty() || !commit_email.contains('@') {
-        return Err(DbError::Invalid("commit_email is invalid".to_string()));
+        return Err(DbError::Invalid(crate::tr!(
+            "err_profile_commit_email_invalid"
+        )));
     }
     Ok(ProfileDraft {
         name: name.to_string(),
@@ -93,7 +95,7 @@ pub fn render(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) ->
     let add_inputs = inputs.clone();
     let add = components::ep_button(
         ElementId::Name("profile-add".into()),
-        "新增 Profile",
+        crate::tr!("btn_new_profile"),
         components::EpButtonKind::Primary,
         true,
         move |_, window, cx| {
@@ -133,13 +135,13 @@ pub fn render(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) ->
                                     .text_size(px(20.0))
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT))
-                                    .child("Profile 管理"),
+                                    .child(crate::tr!("profiles_title")),
                             )
                             .child(
                                 div()
                                     .text_size(px(11.5))
                                     .text_color(rgb(TEXT_SECONDARY))
-                                    .child("管理 GitLab 账号、访问 Token 与提交身份"),
+                                    .child(crate::tr!("profiles_subtitle")),
                             ),
                     ),
             )
@@ -184,7 +186,7 @@ fn back_button(entity: &Entity<AppState>) -> impl IntoElement {
                 .border_color(rgb(PRIMARY_CONTAINER))
         })
         .child(Icon::new(IconName::ArrowLeft).size(px(15.0)))
-        .child("返回")
+        .child(crate::tr!("btn_back"))
         .on_click(move |_, _, cx| {
             entity.update(cx, |state, cx| {
                 state.set_page(Page::Main);
@@ -198,8 +200,8 @@ fn list_card(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) -> 
     if state.profiles.is_empty() {
         rows = rows.child(components::empty_state(
             IconName::UserRound,
-            "还没有 Profile",
-            "新增一个 GitLab 账号后即可浏览仓库",
+            crate::tr!("profiles_empty_title"),
+            crate::tr!("profiles_empty_subtitle"),
         ));
     } else {
         for profile in &state.profiles {
@@ -228,7 +230,7 @@ fn list_card(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) -> 
                         .text_size(px(14.0))
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(rgb(TEXT))
-                        .child("账号列表"),
+                        .child(crate::tr!("profiles_list_title")),
                 )
                 .child(components::count_badge(state.profiles.len())),
         )
@@ -238,9 +240,9 @@ fn list_card(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) -> 
 fn form_card(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) -> Div {
     let editing = state.form_editing_id.is_some();
     let title = if editing {
-        "编辑 Profile"
+        crate::tr!("profiles_edit_title")
     } else {
-        "新增 Profile"
+        crate::tr!("btn_new_profile")
     };
 
     let fields = div()
@@ -249,22 +251,22 @@ fn form_card(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) -> 
         .gap_3()
         .w_full()
         .child(components::material_input(
-            "名称",
+            crate::tr!("field_name"),
             &inputs.form_name,
             true,
             None,
         ))
         .child(components::material_input(
-            "仓库",
+            crate::tr!("field_repo"),
             &inputs.form_repo,
             true,
-            Some("GitLab 站点地址，例如 https://gitlab.example.com"),
+            Some(crate::i18n::tr("helper_profile_repo")),
         ))
         .child(components::material_input(
-            "AuthKey",
+            crate::tr!("field_auth_key"),
             &inputs.form_token,
             true,
-            Some("Personal Access Token，需要 api / read_api 权限"),
+            Some(crate::i18n::tr("helper_profile_token")),
         ))
         .child(
             div()
@@ -277,7 +279,7 @@ fn form_card(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) -> 
                         .flex_1()
                         .min_w(px(0.0))
                         .child(components::material_input(
-                            "提交人",
+                            crate::tr!("field_committer"),
                             &inputs.form_commit_name,
                             true,
                             None,
@@ -288,7 +290,7 @@ fn form_card(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) -> 
                         .flex_1()
                         .min_w(px(0.0))
                         .child(components::material_input(
-                            "邮箱",
+                            crate::tr!("field_email"),
                             &inputs.form_commit_email,
                             true,
                             None,
@@ -308,7 +310,7 @@ fn form_card(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) -> 
     let cancel_entity = entity.clone();
     let cancel = components::ep_button(
         ElementId::Name("form-cancel".into()),
-        "取消",
+        crate::tr!("btn_cancel"),
         components::EpButtonKind::Default,
         true,
         move |_, _, cx| {
@@ -329,9 +331,9 @@ fn form_card(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) -> 
     let save_commit_name = inputs.form_commit_name.clone();
     let save_commit_email = inputs.form_commit_email.clone();
     let save_label = if editing {
-        "保存修改"
+        crate::tr!("btn_save_changes")
     } else {
-        "新增 Profile"
+        crate::tr!("btn_new_profile")
     };
     let save = components::ep_button(
         ElementId::Name("form-save".into()),
@@ -394,7 +396,7 @@ fn form_card(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) -> 
                     div()
                         .text_size(px(11.5))
                         .text_color(rgb(TEXT_SECONDARY))
-                        .child("Token 仅保存在本地，不会上传到任何服务器"),
+                        .child(crate::tr!("profiles_token_note")),
                 ),
         )
         .child(fields);
@@ -446,7 +448,7 @@ fn protocol_row(state: &AppState, entity: &Entity<AppState>) -> Div {
             div()
                 .text_size(px(11.5))
                 .text_color(rgb(TEXT_SECONDARY))
-                .child("克隆协议"),
+                .child(crate::tr!("field_clone_protocol")),
         )
         .child(track)
 }
@@ -514,7 +516,7 @@ fn profile_row(
         ));
     if is_active {
         badges = badges.child(components::small_badge(
-            "当前",
+            crate::tr!("badge_active"),
             PRIMARY_CONTAINER,
             ON_PRIMARY_CONTAINER,
         ));
@@ -525,7 +527,7 @@ fn profile_row(
         let confirm_entity = entity.clone();
         let confirm = components::ep_button(
             ElementId::Name(format!("profile-del-ok:{id}").into()),
-            "确认删除",
+            crate::tr!("btn_confirm_delete"),
             components::EpButtonKind::DangerSoft,
             true,
             move |_, _, cx| {
@@ -544,7 +546,7 @@ fn profile_row(
         let cancel_entity = entity.clone();
         let cancel = components::ep_button(
             ElementId::Name(format!("profile-del-cancel:{id}").into()),
-            "取消",
+            crate::tr!("btn_cancel"),
             components::EpButtonKind::Default,
             true,
             move |_, _, cx| {
@@ -570,7 +572,7 @@ fn profile_row(
         let edit = components::icon_button(
             ElementId::Name(format!("profile-edit:{id}").into()),
             IconName::Pencil,
-            Some("编辑"),
+            Some(crate::i18n::tr("tooltip_edit")),
             false,
             move |_, window, cx| {
                 edit_name.update(cx, |state, cx| {
@@ -698,7 +700,7 @@ fn danger_icon_button(
         .text_color(rgb(DANGER))
         .hover(|this| this.bg(rgb(DANGER_SOFT)).border_color(rgb(DANGER_SOFT)))
         .child(Icon::new(IconName::Trash).size(px(14.0)))
-        .tooltip(|window, cx| Tooltip::new("删除").build(window, cx))
+        .tooltip(|window, cx| Tooltip::new(crate::tr!("tooltip_delete")).build(window, cx))
         .on_click(handler)
 }
 

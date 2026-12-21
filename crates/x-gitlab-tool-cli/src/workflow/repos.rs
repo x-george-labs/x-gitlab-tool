@@ -122,11 +122,11 @@ pub fn update_repos(
                 let err = format!("not a git repository: {}", repo.display());
                 emit_item_result(
                     progress,
-                    "更新",
+                    crate::i18n::translate("action_update"),
                     &repo,
                     Some(branch.clone()),
                     false,
-                    Some("不是 git 仓库".to_string()),
+                    Some(crate::i18n::translate("err_not_git_repo_short").to_string()),
                 );
                 repo_outcome.branches.push(BranchOutcome {
                     branch: branch.clone(),
@@ -154,7 +154,7 @@ pub fn update_repos(
                         let msg = error.to_string();
                         emit_item_result(
                             progress,
-                            "更新",
+                            crate::i18n::translate("action_update"),
                             &repo,
                             Some("*".to_string()),
                             false,
@@ -192,15 +192,15 @@ pub fn update_repos(
                 None
             } else if !checkout_ok {
                 match &checkout_res {
-                    Ok(res) => summarize_stderr(&res.stderr)
-                        .or_else(|| Some("切换分支失败".to_string())),
+                    Ok(res) => summarize_stderr(&res.stderr).or_else(|| {
+                        Some(crate::i18n::translate("err_switch_branch_failed").to_string())
+                    }),
                     Err(err) => Some(err.to_string()),
                 }
             } else {
                 match &pull_res {
-                    Ok(res) => {
-                        summarize_stderr(&res.stderr).or_else(|| Some("拉取失败".to_string()))
-                    }
+                    Ok(res) => summarize_stderr(&res.stderr)
+                        .or_else(|| Some(crate::i18n::translate("err_pull_failed").to_string())),
                     Err(err) => Some(err.to_string()),
                 }
             };
@@ -216,7 +216,7 @@ pub fn update_repos(
             if !progress.is_cancelled() {
                 emit_item_result(
                     progress,
-                    "更新",
+                    crate::i18n::translate("action_update"),
                     &repo,
                     Some(branch.clone()),
                     success,
@@ -270,7 +270,7 @@ pub fn checkout_repos(
                     Err(error) => {
                         emit_item_result(
                             progress,
-                            "切换分支",
+                            crate::i18n::translate("action_switch_branch"),
                             &repo,
                             Some("*".to_string()),
                             false,
@@ -298,7 +298,7 @@ pub fn checkout_repos(
             match &result {
                 Ok(res) if res.success => emit_item_result(
                     progress,
-                    "切换分支",
+                    crate::i18n::translate("action_switch_branch"),
                     &repo,
                     Some(target_branch),
                     true,
@@ -306,7 +306,7 @@ pub fn checkout_repos(
                 ),
                 Ok(res) => emit_item_result(
                     progress,
-                    "切换分支",
+                    crate::i18n::translate("action_switch_branch"),
                     &repo,
                     Some(target_branch),
                     false,
@@ -314,7 +314,7 @@ pub fn checkout_repos(
                 ),
                 Err(err) => emit_item_result(
                     progress,
-                    "切换分支",
+                    crate::i18n::translate("action_switch_branch"),
                     &repo,
                     Some(target_branch),
                     false,
@@ -361,12 +361,19 @@ pub fn exec_repos(
         if !progress.is_cancelled() {
             match &result {
                 Ok(res) if res.success => {
-                    emit_item_result(progress, "执行指令", &repo, None, true, None);
+                    emit_item_result(
+                        progress,
+                        crate::i18n::translate("action_execute_command"),
+                        &repo,
+                        None,
+                        true,
+                        None,
+                    );
                 }
                 Ok(res) => {
                     emit_item_result(
                         progress,
-                        "执行指令",
+                        crate::i18n::translate("action_execute_command"),
                         &repo,
                         None,
                         false,
@@ -376,7 +383,7 @@ pub fn exec_repos(
                 Err(err) => {
                     emit_item_result(
                         progress,
-                        "执行指令",
+                        crate::i18n::translate("action_execute_command"),
                         &repo,
                         None,
                         false,
@@ -424,11 +431,11 @@ pub fn set_commit_identities(
         if !is_git_repo(&repo) {
             emit_item_result(
                 progress,
-                "修改提交人",
+                crate::i18n::translate("action_set_commit_identity"),
                 &repo,
                 None,
                 false,
-                Some("不是 git 仓库".to_string()),
+                Some(crate::i18n::translate("err_not_git_repo_short").to_string()),
             );
             outcome.failed.push(CommitIdentityFailure {
                 path: repo,
@@ -445,7 +452,14 @@ pub fn set_commit_identities(
                     result.code,
                     result.stderr.trim()
                 );
-                emit_item_result(progress, "修改提交人", &repo, None, false, Some(err.clone()));
+                emit_item_result(
+                    progress,
+                    crate::i18n::translate("action_set_commit_identity"),
+                    &repo,
+                    None,
+                    false,
+                    Some(err.clone()),
+                );
                 outcome.failed.push(CommitIdentityFailure {
                     path: repo,
                     error: err,
@@ -454,7 +468,14 @@ pub fn set_commit_identities(
             }
             Err(error) => {
                 let err = error.to_string();
-                emit_item_result(progress, "修改提交人", &repo, None, false, Some(err.clone()));
+                emit_item_result(
+                    progress,
+                    crate::i18n::translate("action_set_commit_identity"),
+                    &repo,
+                    None,
+                    false,
+                    Some(err.clone()),
+                );
                 outcome.failed.push(CommitIdentityFailure {
                     path: repo,
                     error: err,
@@ -474,7 +495,7 @@ pub fn set_commit_identities(
                     );
                     emit_item_result(
                         progress,
-                        "修改提交人",
+                        crate::i18n::translate("action_set_commit_identity"),
                         &repo,
                         None,
                         false,
@@ -490,7 +511,7 @@ pub fn set_commit_identities(
                     let err = error.to_string();
                     emit_item_result(
                         progress,
-                        "修改提交人",
+                        crate::i18n::translate("action_set_commit_identity"),
                         &repo,
                         None,
                         false,
@@ -506,7 +527,14 @@ pub fn set_commit_identities(
         }
 
         if !progress.is_cancelled() {
-            emit_item_result(progress, "修改提交人", &repo, None, true, None);
+            emit_item_result(
+                progress,
+                crate::i18n::translate("action_set_commit_identity"),
+                &repo,
+                None,
+                true,
+                None,
+            );
         }
         outcome.updated.push(repo);
     }

@@ -14,9 +14,9 @@
 //
 // See LICENSE, LICENSING.md, and LICENSE-COMMERCIAL.md for details.
 
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
     Zh,
     En,
@@ -66,17 +66,31 @@ impl Lang {
     }
 }
 
-static LANG: OnceLock<Lang> = OnceLock::new();
+static LANG: AtomicU8 = AtomicU8::new(1);
 
-fn current_lang() -> Lang {
-    *LANG.get().unwrap_or(&Lang::En)
+pub fn current_lang() -> Lang {
+    if LANG.load(Ordering::Relaxed) == 0 {
+        Lang::Zh
+    } else {
+        Lang::En
+    }
+}
+
+pub fn set_lang(lang: Lang) {
+    LANG.store(
+        match lang {
+            Lang::Zh => 0,
+            Lang::En => 1,
+        },
+        Ordering::Relaxed,
+    );
 }
 
 /// 初始化全局语言：`--lang`/`-L` 优先，其次环境变量，最后 en。
 /// 必须在构建 clap Command 之前调用，保证帮助文本使用正确语言。
 pub fn init() -> Lang {
     let lang = Lang::from_args().unwrap_or_else(Lang::from_env);
-    let _ = LANG.set(lang);
+    set_lang(lang);
     lang
 }
 
@@ -263,6 +277,24 @@ pub fn translate(key: &str) -> &'static str {
         "err_wait_git" => (
             "等待 git 命令结束失败: {}",
             "Failed to wait for the git command: {}",
+        ),
+        "action_clone" => ("克隆", "Clone"),
+        "action_pull" => ("拉取", "Pull"),
+        "action_update" => ("更新", "Update"),
+        "action_switch_branch" => ("切换分支", "Switch branch"),
+        "action_execute_command" => ("执行指令", "Run command"),
+        "action_set_commit_identity" => ("修改提交人", "Change committer"),
+        "err_not_git_repo_short" => ("不是 git 仓库", "Not a git repository"),
+        "err_target_dir_not_repo" => (
+            "目标目录已存在且不是 git 仓库",
+            "Target directory exists and is not a git repository",
+        ),
+        "err_no_default_branch" => ("项目没有默认分支", "Project has no default branch"),
+        "err_switch_branch_failed" => ("切换分支失败", "Failed to switch branch"),
+        "err_pull_failed" => ("拉取失败", "Pull failed"),
+        "err_token_api_scope" => (
+            "{}（Token 需要 api 读写权限）",
+            "{} (the token needs api read/write scope)",
         ),
         _ => ("", ""),
     };

@@ -35,8 +35,8 @@ use crate::state::{
 };
 use crate::ui::components::{
     self, BG_TRACK, DANGER, DANGER_SOFT, ON_PRIMARY_CONTAINER, OUTLINE_VARIANT, PRIMARY,
-    PRIMARY_CONTAINER, RADIUS_PILL, RADIUS_TAG, SEARCH_BG, SUCCESS, SURFACE,
-    SURFACE_CONTAINER_LOW, TEXT, TEXT_SECONDARY, TEXT_TERTIARY, WARNING,
+    PRIMARY_CONTAINER, RADIUS_PILL, RADIUS_TAG, SEARCH_BG, SUCCESS, SURFACE, SURFACE_CONTAINER_LOW,
+    TEXT, TEXT_SECONDARY, TEXT_TERTIARY, WARNING,
 };
 
 pub fn render(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) -> Div {
@@ -69,40 +69,35 @@ fn search_field(inputs: &UiInputs) -> Div {
 }
 
 fn panel_header(state: &AppState, total: usize, remote: bool, entity: &Entity<AppState>) -> Div {
-    let mut header = div()
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .w_full()
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_size(px(18.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(TEXT))
-                        .child("项目列表"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .child(components::count_badge(total))
-                        .child(refresh_button(state, entity)),
-                ),
-        );
+    let mut header = div().flex().flex_col().gap(px(6.0)).w_full().child(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .text_size(px(18.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(TEXT))
+                    .child(crate::tr!("tree_title")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .child(components::count_badge(total))
+                    .child(refresh_button(state, entity)),
+            ),
+    );
 
     if remote {
         let label = {
             let label = state.project_label();
             if label.trim().is_empty() {
-                "未配置仓库".to_string()
+                crate::tr!("tree_no_repo_configured")
             } else {
                 label
             }
@@ -139,9 +134,9 @@ fn panel_header(state: &AppState, total: usize, remote: bool, entity: &Entity<Ap
 fn refresh_button(state: &AppState, entity: &Entity<AppState>) -> impl IntoElement {
     let refresh_entity = entity.clone();
     let tooltip = if state.mode == ViewMode::Remote {
-        "刷新远端仓库列表"
+        crate::i18n::tr("tree_refresh_remote")
     } else {
-        "重新扫描本地目录"
+        crate::i18n::tr("tree_rescan_local")
     };
     div()
         .id(ElementId::Name("project-refresh".into()))
@@ -257,8 +252,8 @@ fn list_panel(
             .border_color(rgb(OUTLINE_VARIANT))
             .text_size(px(12.0))
             .text_color(rgb(TEXT_SECONDARY))
-            .child(format!("已选择 {selected} 个项目"))
-            .child(format!("共 {total} 项")),
+            .child(crate::tr!("tree_selected_count", selected))
+            .child(crate::tr!("tree_total_count", total)),
     )
 }
 
@@ -276,11 +271,11 @@ fn render_remote(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>)
     if state.remote.loading {
         rows.push(components::empty_state(
             IconName::LoaderCircle,
-            "加载中…",
+            crate::tr!("tree_loading"),
             if query.is_empty() {
-                "正在获取 GitLab 仓库列表"
+                crate::tr!("tree_loading_remote_list")
             } else {
-                "正在远端搜索分组与项目"
+                crate::tr!("tree_loading_remote_search")
             },
         ));
     } else {
@@ -292,16 +287,20 @@ fn render_remote(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>)
             rows.push(if query.is_empty() {
                 components::empty_state(
                     IconName::FolderSearch,
-                    "没有可见仓库",
-                    "切换视图或检查账号权限",
+                    crate::tr!("tree_no_visible_repos"),
+                    crate::tr!("tree_check_account"),
                 )
             } else {
-                components::empty_state(IconName::Search, "没有匹配的项目", "试试其他关键词")
+                components::empty_state(
+                    IconName::Search,
+                    crate::tr!("tree_no_match"),
+                    crate::tr!("tree_try_other_keyword"),
+                )
             });
         } else if state.remote.loading_more {
             rows.push(load_more_footer(
                 ElementId::Name("remote-loading-more".into()),
-                "正在加载更多…",
+                crate::i18n::tr("tree_loading_more"),
                 true,
                 None,
             ));
@@ -309,7 +308,7 @@ fn render_remote(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>)
             let more_entity = entity.clone();
             rows.push(load_more_footer(
                 ElementId::Name("remote-load-more".into()),
-                "向下滚动或点击加载更多",
+                crate::i18n::tr("tree_scroll_or_click_more"),
                 false,
                 Some(Box::new(move |_, _, cx| {
                     app::load_more_remote(&more_entity, cx);
@@ -337,13 +336,13 @@ fn render_remote(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>)
 fn remote_back_row(state: &AppState, entity: &Entity<AppState>) -> Div {
     let can_go_up = !state.remote.nav_stack.is_empty();
     let hint = if !can_go_up {
-        "已在最上层".to_string()
+        crate::tr!("tree_at_top")
     } else if state.remote.nav_stack.len() >= 2 {
         state.remote.nav_stack[state.remote.nav_stack.len() - 2]
             .name
             .clone()
     } else {
-        "最上层".to_string()
+        crate::tr!("tree_top_level")
     };
 
     let base = div()
@@ -376,7 +375,7 @@ fn remote_back_row(state: &AppState, entity: &Entity<AppState>) -> Div {
                         .text_size(px(12.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(if can_go_up { TEXT } else { TEXT_TERTIARY }))
-                        .child("返回上层"),
+                        .child(crate::tr!("tree_back_up")),
                 ),
         )
         .child(
@@ -456,9 +455,9 @@ fn collect_remote_rows(
                 .child(load_more_footer(
                     ElementId::Name(format!("remote-child-more:{group_id}").into()),
                     if loading {
-                        "正在加载更多…"
+                        crate::i18n::tr("tree_loading_more")
                     } else {
-                        "加载更多子项"
+                        crate::i18n::tr("tree_load_more_children")
                     },
                     loading,
                     (!loading).then(|| {
@@ -694,6 +693,36 @@ fn remote_row(
     row
 }
 
+/// 将本地目录绝对路径缩略为最后两段；目录段不足两段时保留原路径。
+fn short_local_dir_label(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy();
+    let sep = if raw.contains('\\') && !raw.contains('/') {
+        '\\'
+    } else if raw.contains('/') {
+        '/'
+    } else {
+        std::path::MAIN_SEPARATOR
+    };
+    let normal_segments: Vec<&str> = raw
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .skip_while(|part| {
+            let bytes = part.as_bytes();
+            bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+        })
+        .collect();
+    if normal_segments.len() >= 2 {
+        let len = normal_segments.len();
+        format!(
+            "{}{sep}{}",
+            normal_segments[len - 2],
+            normal_segments[len - 1]
+        )
+    } else {
+        raw.into_owned()
+    }
+}
+
 /// 本地历史目录下拉选择框：展示所有打开过的历史目录（支持逐项删除），底部固定“打开新目录”按钮。
 fn local_dir_select(state: &AppState, entity: &Entity<AppState>) -> Div {
     let open = state.local_dir_menu_open;
@@ -702,9 +731,12 @@ fn local_dir_select(state: &AppState, entity: &Entity<AppState>) -> Div {
         .root
         .as_ref()
         .map(|path| path.display().to_string());
-    let trigger_label = current_path
-        .clone()
-        .unwrap_or_else(|| "选择目录".to_string());
+    let trigger_label = state
+        .local
+        .root
+        .as_deref()
+        .map(short_local_dir_label)
+        .unwrap_or_else(|| crate::tr!("tree_select_dir"));
     let has_value = current_path.is_some();
 
     let toggle_entity = entity.clone();
@@ -761,7 +793,8 @@ fn local_dir_select(state: &AppState, entity: &Entity<AppState>) -> Div {
         });
 
     if let Some(full_path) = current_path {
-        trigger = trigger.tooltip(move |window, cx| Tooltip::new(full_path.clone()).build(window, cx));
+        trigger =
+            trigger.tooltip(move |window, cx| Tooltip::new(full_path.clone()).build(window, cx));
     }
 
     let open_entity = entity.clone();
@@ -773,7 +806,7 @@ fn local_dir_select(state: &AppState, entity: &Entity<AppState>) -> Div {
                 cx.notify();
             });
         })
-        .accessibility_label("选择本地目录")
+        .accessibility_label(crate::tr!("tree_select_local_dir_a11y"))
         .accessibility_value(trigger_label)
         .w_full()
         .child(trigger);
@@ -781,8 +814,8 @@ fn local_dir_select(state: &AppState, entity: &Entity<AppState>) -> Div {
     let mut history_rows: Vec<Div> = Vec::new();
     for (idx, dir_path) in state.local.dir_history.iter().enumerate() {
         let is_active = state.local.root.as_ref() == Some(dir_path);
-        let path_str = dir_path.display().to_string();
-        let tooltip_path = path_str.clone();
+        let short_label = short_local_dir_label(dir_path);
+        let tooltip_path = dir_path.display().to_string();
         let select_path = dir_path.clone();
         let select_entity = entity.clone();
         let delete_path = dir_path.clone();
@@ -820,7 +853,7 @@ fn local_dir_select(state: &AppState, entity: &Entity<AppState>) -> Div {
                     } else {
                         TEXT
                     }))
-                    .child(path_str),
+                    .child(short_label),
             )
             .tooltip(move |window, cx| Tooltip::new(tooltip_path.clone()).build(window, cx))
             .on_click(move |_, _, cx| {
@@ -846,7 +879,9 @@ fn local_dir_select(state: &AppState, entity: &Entity<AppState>) -> Div {
             .text_color(rgb(TEXT_TERTIARY))
             .hover(|this| this.bg(rgb(DANGER_SOFT)).text_color(rgb(DANGER)))
             .child(Icon::new(IconName::Trash).size(px(12.5)))
-            .tooltip(move |window, cx| Tooltip::new("删除历史目录").build(window, cx))
+            .tooltip(move |window, cx| {
+                Tooltip::new(crate::tr!("tree_delete_history_dir")).build(window, cx)
+            })
             .on_click(move |_, _, cx| {
                 delete_entity.update(cx, |state, cx| {
                     state.delete_local_dir(&delete_path);
@@ -883,7 +918,7 @@ fn local_dir_select(state: &AppState, entity: &Entity<AppState>) -> Div {
             .justify_center()
             .text_size(px(12.0))
             .text_color(rgb(TEXT_TERTIARY))
-            .child("暂无历史目录")
+            .child(crate::tr!("tree_no_history_dirs"))
     } else {
         let scroll_list = div()
             .id(ElementId::Name("local-dir-history-scroll".into()))
@@ -924,7 +959,7 @@ fn local_dir_select(state: &AppState, entity: &Entity<AppState>) -> Div {
         .text_color(rgb(PRIMARY))
         .hover(|this| this.bg(rgb(PRIMARY_CONTAINER)))
         .child(Icon::new(IconName::Plus).size(px(14.0)))
-        .child("打开新目录")
+        .child(crate::tr!("tree_open_new_dir"))
         .on_click(move |_, window, cx| {
             picker_entity.update(cx, |state, cx| {
                 state.local_dir_menu_open = false;
@@ -934,7 +969,7 @@ fn local_dir_select(state: &AppState, entity: &Entity<AppState>) -> Div {
                 files: false,
                 directories: true,
                 multiple: false,
-                prompt: Some("选择本地仓库目录".into()),
+                prompt: Some(crate::tr!("prompt_select_local_repo_dir").into()),
             });
             let entity = picker_entity.clone();
             window
@@ -957,7 +992,10 @@ fn local_dir_select(state: &AppState, entity: &Entity<AppState>) -> Div {
                     Ok(Err(error)) => {
                         cx.update(|_, app| {
                             entity.update(app, |state, cx| {
-                                state.log_error(format!("选择路径失败: {error:?}"));
+                                state.log_error(crate::tr!(
+                                    "err_select_path_failed",
+                                    format!("{error:?}")
+                                ));
                                 cx.notify();
                             });
                         })
@@ -980,7 +1018,13 @@ fn local_dir_select(state: &AppState, entity: &Entity<AppState>) -> Div {
         .shadow_md()
         .overflow_hidden()
         .child(history_section)
-        .child(div().h(px(1.0)).my(px(4.0)).w_full().bg(rgb(OUTLINE_VARIANT)))
+        .child(
+            div()
+                .h(px(1.0))
+                .my(px(4.0))
+                .w_full()
+                .bg(rgb(OUTLINE_VARIANT)),
+        )
         .child(open_new_btn);
 
     let popup = Popup::new(ElementId::Name("local-dir-popup".into()), root).offset(px(6.0));
@@ -996,8 +1040,8 @@ fn render_local(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) 
     if state.local.scanning {
         rows.push(components::empty_state(
             IconName::LoaderCircle,
-            "扫描中…",
-            "正在查找本地 Git 仓库",
+            crate::tr!("tree_scanning"),
+            crate::tr!("tree_scanning_local_repos"),
         ));
     } else {
         match &state.local.tree {
@@ -1026,7 +1070,7 @@ fn render_local(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) 
                     let more_entity = entity.clone();
                     rows.push(load_more_footer(
                         ElementId::Name("local-load-more".into()),
-                        "向下滚动或点击加载更多",
+                        crate::i18n::tr("tree_scroll_or_click_more"),
                         false,
                         Some(Box::new(move |_, _, cx| {
                             more_entity.update(cx, |state, cx| {
@@ -1043,14 +1087,14 @@ fn render_local(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) 
                     rows.push(if query.is_empty() {
                         components::empty_state(
                             IconName::HardDrive,
-                            "未发现 Git 项目",
-                            "该目录下没有扫描到 .git",
+                            crate::tr!("tree_no_git_projects"),
+                            crate::tr!("tree_no_git_dir_found"),
                         )
                     } else {
                         components::empty_state(
                             IconName::Search,
-                            "没有匹配的项目",
-                            "试试其他关键词",
+                            crate::tr!("tree_no_match"),
+                            crate::tr!("tree_try_other_keyword"),
                         )
                     });
                 }
@@ -1059,14 +1103,14 @@ fn render_local(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) 
                 if state.local.root.is_some() {
                     rows.push(components::empty_state(
                         IconName::HardDrive,
-                        "未发现 Git 项目",
-                        "该目录下没有扫描到 .git",
+                        crate::tr!("tree_no_git_projects"),
+                        crate::tr!("tree_no_git_dir_found"),
                     ));
                 } else {
                     rows.push(components::empty_state(
                         IconName::FolderOpen,
-                        "选择本地目录",
-                        "选择一个包含 Git 仓库的目录开始",
+                        crate::tr!("tree_select_local_dir_title"),
+                        crate::tr!("tree_select_local_dir_subtitle"),
                     ));
                 }
             }
@@ -1137,7 +1181,8 @@ impl LocalRowCollector<'_> {
         } else {
             true
         };
-        self.rows.push(local_row(node, depth, expanded, state, entity));
+        self.rows
+            .push(local_row(node, depth, expanded, state, entity));
         self.remaining -= 1;
         if expanded {
             for child in &node.children {
@@ -1253,7 +1298,7 @@ fn local_row(
             if let Some(user) = state.local.commit_users.get(&node.id) {
                 let (text, color) = match user {
                     Some(name) => (name.clone(), TEXT_SECONDARY),
-                    None => ("未设置".to_string(), TEXT_TERTIARY),
+                    None => (crate::tr!("tree_commit_user_unset"), TEXT_TERTIARY),
                 };
                 row = row.child(
                     components::small_badge(text, SURFACE_CONTAINER_LOW, color)
@@ -1283,8 +1328,7 @@ fn local_row(
             }
         } else if state.local.repo_statuses_loading {
             row = row.child(
-                components::small_badge("…", SURFACE_CONTAINER_LOW, TEXT_TERTIARY)
-                    .flex_shrink_0(),
+                components::small_badge("…", SURFACE_CONTAINER_LOW, TEXT_TERTIARY).flex_shrink_0(),
             );
         }
     }
@@ -1459,4 +1503,34 @@ fn branch_color(branch: &str) -> u32 {
         acc.wrapping_mul(31).wrapping_add(byte as u32)
     });
     PALETTE[(hash as usize) % PALETTE.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::short_local_dir_label;
+
+    #[test]
+    fn short_local_dir_label_keeps_last_two_segments() {
+        assert_eq!(
+            short_local_dir_label(Path::new(r"C:\Users\george\Projects\demo")),
+            r"Projects\demo"
+        );
+        assert_eq!(
+            short_local_dir_label(Path::new(r"G:\XGeorgeProjects\x-gitlab-tool\")),
+            r"XGeorgeProjects\x-gitlab-tool"
+        );
+        assert_eq!(
+            short_local_dir_label(Path::new("/Users/alice/work/my-repo")),
+            "work/my-repo"
+        );
+        assert_eq!(
+            short_local_dir_label(Path::new("/work/my-repo/")),
+            "work/my-repo"
+        );
+        assert_eq!(short_local_dir_label(Path::new(r"C:\demo")), r"C:\demo");
+        assert_eq!(short_local_dir_label(Path::new("/demo")), "/demo");
+        assert_eq!(short_local_dir_label(Path::new("/")), "/");
+    }
 }

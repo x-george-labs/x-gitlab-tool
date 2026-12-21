@@ -99,14 +99,14 @@ pub fn validate_request(request: &OperationRequest) -> Result<(), OperationError
             target_group,
         } => {
             if projects.is_empty() {
-                return Err(OperationError::InvalidRequest(
-                    "selection is empty".to_string(),
-                ));
+                return Err(OperationError::InvalidRequest(crate::tr!(
+                    "op_val_selection_empty"
+                )));
             }
             if target_group.trim().is_empty() {
-                return Err(OperationError::InvalidRequest(
-                    "target group is empty".to_string(),
-                ));
+                return Err(OperationError::InvalidRequest(crate::tr!(
+                    "op_val_target_group_empty"
+                )));
             }
         }
         OperationRequest::CloneToLocal {
@@ -115,77 +115,77 @@ pub fn validate_request(request: &OperationRequest) -> Result<(), OperationError
             ..
         } => {
             if projects.is_empty() {
-                return Err(OperationError::InvalidRequest(
-                    "selection is empty".to_string(),
-                ));
+                return Err(OperationError::InvalidRequest(crate::tr!(
+                    "op_val_selection_empty"
+                )));
             }
             if target_directory.as_os_str().is_empty() {
-                return Err(OperationError::InvalidRequest(
-                    "target directory is empty".to_string(),
-                ));
+                return Err(OperationError::InvalidRequest(crate::tr!(
+                    "op_val_target_dir_empty"
+                )));
             }
         }
         OperationRequest::SetWebhook { projects, config } => {
             if projects.is_empty() {
-                return Err(OperationError::InvalidRequest(
-                    "selection is empty".to_string(),
-                ));
+                return Err(OperationError::InvalidRequest(crate::tr!(
+                    "op_val_selection_empty"
+                )));
             }
             if config.url.trim().is_empty() {
-                return Err(OperationError::InvalidRequest(
-                    "webhook url is empty".to_string(),
-                ));
+                return Err(OperationError::InvalidRequest(crate::tr!(
+                    "op_val_webhook_url_empty"
+                )));
             }
         }
         OperationRequest::Update { repos, branches } => {
             if repos.is_empty() {
-                return Err(OperationError::InvalidRequest(
-                    "repositories are empty".to_string(),
-                ));
+                return Err(OperationError::InvalidRequest(crate::tr!(
+                    "op_val_repos_empty"
+                )));
             }
             if branches.iter().all(|branch| branch.trim().is_empty()) {
-                return Err(OperationError::InvalidRequest(
-                    "branches are empty".to_string(),
-                ));
+                return Err(OperationError::InvalidRequest(crate::tr!(
+                    "op_val_branches_empty"
+                )));
             }
         }
         OperationRequest::SwitchBranch { repos, branch } => {
             if repos.is_empty() {
-                return Err(OperationError::InvalidRequest(
-                    "repositories are empty".to_string(),
-                ));
+                return Err(OperationError::InvalidRequest(crate::tr!(
+                    "op_val_repos_empty"
+                )));
             }
             if branch.trim().is_empty() {
-                return Err(OperationError::InvalidRequest(
-                    "branch is empty".to_string(),
-                ));
+                return Err(OperationError::InvalidRequest(crate::tr!(
+                    "op_val_branch_empty"
+                )));
             }
         }
         OperationRequest::SetCommitIdentity { repos, name, email } => {
             if repos.is_empty() {
-                return Err(OperationError::InvalidRequest(
-                    "repositories are empty".to_string(),
-                ));
+                return Err(OperationError::InvalidRequest(crate::tr!(
+                    "op_val_repos_empty"
+                )));
             }
             if name.trim().is_empty() {
-                return Err(OperationError::InvalidRequest(
-                    "commit name is empty".to_string(),
-                ));
+                return Err(OperationError::InvalidRequest(crate::tr!(
+                    "op_val_commit_name_empty"
+                )));
             }
             if let Some(email) = email
                 && !email.trim().is_empty()
                 && !email.contains('@')
             {
-                return Err(OperationError::InvalidRequest(
-                    "commit email is invalid".to_string(),
-                ));
+                return Err(OperationError::InvalidRequest(crate::tr!(
+                    "op_val_commit_email_invalid"
+                )));
             }
         }
         OperationRequest::CustomCommand { repos, args, .. } => {
             if repos.is_empty() {
-                return Err(OperationError::InvalidRequest(
-                    "repositories are empty".to_string(),
-                ));
+                return Err(OperationError::InvalidRequest(crate::tr!(
+                    "op_val_repos_empty"
+                )));
             }
             if args.is_empty() {
                 return Err(OperationError::EmptyCommand);

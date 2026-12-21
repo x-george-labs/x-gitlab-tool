@@ -229,6 +229,36 @@ impl ProfileStore {
         set_active_with_conn(&conn, id)
     }
 
+    pub fn get_setting(&self, key: &str) -> Result<Option<String>, DbError> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            params![key],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(DbError::Query)
+    }
+
+    pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<(), DbError> {
+        let conn = self.lock()?;
+        match value {
+            Some(value) => {
+                conn.execute(
+                    "INSERT INTO app_settings (key, value) VALUES (?1, ?2) \
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![key, value],
+                )
+                .map_err(DbError::Query)?;
+            }
+            None => {
+                conn.execute("DELETE FROM app_settings WHERE key = ?1", params![key])
+                    .map_err(DbError::Query)?;
+            }
+        }
+        Ok(())
+    }
+
     /// 列出所有打开过的本地历史目录（按最近打开倒序）。
     pub fn list_local_dirs(&self) -> Result<Vec<PathBuf>, DbError> {
         let conn = self.lock()?;
@@ -252,7 +282,7 @@ impl ProfileStore {
     pub fn record_local_dir(&self, path: &Path) -> Result<(), DbError> {
         let normalized = path.to_string_lossy().trim().to_string();
         if normalized.is_empty() {
-            return Err(DbError::Invalid("local dir path is empty".to_string()));
+            return Err(DbError::Invalid(crate::tr!("db_err_local_dir_empty")));
         }
         let conn = self.lock()?;
         conn.execute(
@@ -285,7 +315,10 @@ pub fn parse_clone_protocol(value: Option<&str>) -> Result<CloneProtocol, DbErro
         None => Ok(CloneProtocol::Ssh),
         Some(value) if value.is_empty() || value == "ssh" => Ok(CloneProtocol::Ssh),
         Some(value) if value == "http" || value == "https" => Ok(CloneProtocol::Http),
-        Some(value) => Err(DbError::Invalid(format!("unknown clone protocol: {value}"))),
+        Some(value) => Err(DbError::Invalid(crate::tr!(
+            "db_err_unknown_protocol",
+            value
+        ))),
     }
 }
 
@@ -298,7 +331,7 @@ pub fn default_db_path() -> Result<PathBuf, DbError> {
     }
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
-        .ok_or_else(|| DbError::Invalid("cannot determine home directory".to_string()))?;
+        .ok_or_else(|| DbError::Invalid(crate::tr!("db_err_no_home")))?;
     Ok(PathBuf::from(home)
         .join(".x-gitlab-tool")
         .join("x-gitlab-tool.db"))
@@ -307,24 +340,26 @@ pub fn default_db_path() -> Result<PathBuf, DbError> {
 fn normalize_draft(draft: &ProfileDraft) -> Result<ProfileDraft, DbError> {
     let name = draft.name.trim().to_string();
     if name.is_empty() {
-        return Err(DbError::Invalid("name is empty".to_string()));
+        return Err(DbError::Invalid(crate::tr!("err_profile_name_empty")));
     }
     let repo_url = draft.repo_url.trim().trim_end_matches('/').to_string();
     if !(repo_url.starts_with("http://") || repo_url.starts_with("https://")) {
-        return Err(DbError::Invalid(
-            "repo_url must start with http:// or https://".to_string(),
-        ));
+        return Err(DbError::Invalid(crate::tr!("err_profile_repo_url_invalid")));
     }
     if draft.auth_key.trim().is_empty() {
-        return Err(DbError::Invalid("auth_key is empty".to_string()));
+        return Err(DbError::Invalid(crate::tr!("err_profile_auth_key_empty")));
     }
     let commit_name = draft.commit_name.trim().to_string();
     if commit_name.is_empty() {
-        return Err(DbError::Invalid("commit_name is empty".to_string()));
+        return Err(DbError::Invalid(crate::tr!(
+            "err_profile_commit_name_empty"
+        )));
     }
     let commit_email = draft.commit_email.trim().to_string();
     if commit_email.is_empty() || !commit_email.contains('@') {
-        return Err(DbError::Invalid("commit_email is invalid".to_string()));
+        return Err(DbError::Invalid(crate::tr!(
+            "err_profile_commit_email_invalid"
+        )));
     }
     Ok(ProfileDraft {
         name,

@@ -27,6 +27,7 @@ mod console;
 mod db;
 mod error;
 mod gitlab;
+mod i18n;
 mod local;
 mod operations;
 mod progress;

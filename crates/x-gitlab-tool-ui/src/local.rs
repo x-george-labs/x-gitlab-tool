@@ -36,18 +36,55 @@ pub struct LocalNode {
 }
 
 /// 本地扫描错误。
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum LocalError {
-    #[error("path not found: {path:?}")]
-    NotFound { path: PathBuf },
-    #[error("not a directory: {path:?}")]
-    NotDirectory { path: PathBuf },
-    #[error("failed to read directory {path:?}: {source}")]
+    NotFound {
+        path: PathBuf,
+    },
+    NotDirectory {
+        path: PathBuf,
+    },
     ReadDir {
         path: PathBuf,
-        #[source]
         source: std::io::Error,
     },
+}
+
+impl std::fmt::Display for LocalError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LocalError::NotFound { path } => {
+                write!(
+                    formatter,
+                    "{}",
+                    crate::tr!("local_err_not_found", path.display())
+                )
+            }
+            LocalError::NotDirectory { path } => {
+                write!(
+                    formatter,
+                    "{}",
+                    crate::tr!("local_err_not_dir", path.display())
+                )
+            }
+            LocalError::ReadDir { path, source } => {
+                write!(
+                    formatter,
+                    "{}",
+                    crate::tr!("local_err_read_dir", path.display(), source)
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for LocalError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            LocalError::ReadDir { source, .. } => Some(source),
+            LocalError::NotFound { .. } | LocalError::NotDirectory { .. } => None,
+        }
+    }
 }
 
 /// 扫描根目录，返回以 `root` 为根的目录树。
@@ -162,7 +199,11 @@ fn current_branch(path: &Path) -> Option<String> {
         return None;
     }
     let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if name.is_empty() { None } else { Some(name) }
+    if name.is_empty() {
+        None
+    } else {
+        Some(name)
+    }
 }
 
 /// 本地 Git 仓库工作区与同步状态统计（由 `git status --porcelain=v1 --branch` 解析）。
@@ -195,26 +236,26 @@ impl RepoStatus {
     /// 生成适合 Tooltip 展示的完整状态说明。
     pub fn tooltip_summary(&self) -> String {
         if self.is_clean() {
-            return "工作区干净".to_string();
+            return crate::tr!("status_clean");
         }
         let mut parts = Vec::new();
         if self.conflicts > 0 {
-            parts.push(format!("冲突 {}", self.conflicts));
+            parts.push(crate::tr!("status_conflicts", self.conflicts));
         }
         if self.ahead > 0 {
-            parts.push(format!("领先 {} 提交", self.ahead));
+            parts.push(crate::tr!("status_ahead", self.ahead));
         }
         if self.behind > 0 {
-            parts.push(format!("落后 {} 提交", self.behind));
+            parts.push(crate::tr!("status_behind", self.behind));
         }
         if self.staged > 0 {
-            parts.push(format!("暂存 {}", self.staged));
+            parts.push(crate::tr!("status_staged", self.staged));
         }
         if self.modified > 0 {
-            parts.push(format!("修改 {}", self.modified));
+            parts.push(crate::tr!("status_modified", self.modified));
         }
         if self.untracked > 0 {
-            parts.push(format!("未跟踪 {}", self.untracked));
+            parts.push(crate::tr!("status_untracked", self.untracked));
         }
         parts.join(" · ")
     }
@@ -300,7 +341,11 @@ pub fn repo_commit_user(path: &Path) -> Option<String> {
         return None;
     }
     let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if name.is_empty() { None } else { Some(name) }
+    if name.is_empty() {
+        None
+    } else {
+        Some(name)
+    }
 }
 
 fn canonical_id(path: &Path) -> String {

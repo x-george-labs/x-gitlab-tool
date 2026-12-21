@@ -104,7 +104,7 @@ pub async fn set_webhooks(
                     &error,
                     crate::service::api::ApiError::ApiMessage { status: 403, .. }
                 ) {
-                    format!("{error}（Token 需要 api 读写权限）")
+                    crate::i18n::tr_fmt("err_token_api_scope", &[error.to_string()])
                 } else {
                     error.to_string()
                 };

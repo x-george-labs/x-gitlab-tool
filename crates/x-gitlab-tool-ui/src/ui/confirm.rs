@@ -42,7 +42,7 @@ pub fn render(state: &AppState, entity: &Entity<AppState>) -> Div {
     let ok_args = args.clone();
     let ok = components::ep_button(
         ElementId::Name("confirm-ok".into()),
-        "确认执行",
+        crate::tr!("confirm_execute"),
         components::EpButtonKind::Danger,
         true,
         move |_, _, cx| {
@@ -63,7 +63,7 @@ pub fn render(state: &AppState, entity: &Entity<AppState>) -> Div {
     let cancel_entity = entity.clone();
     let cancel = components::ep_button(
         ElementId::Name("confirm-cancel".into()),
-        "取消",
+        crate::tr!("btn_cancel"),
         components::EpButtonKind::Default,
         true,
         move |_, _, cx| {
@@ -111,13 +111,13 @@ pub fn render(state: &AppState, entity: &Entity<AppState>) -> Div {
                                 .text_size(px(13.0))
                                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                 .text_color(rgb(TEXT))
-                                .child("确认执行自定义指令"),
+                                .child(crate::tr!("confirm_custom_title")),
                         )
                         .child(
                             div()
                                 .text_size(px(11.5))
                                 .text_color(rgb(TEXT_SECONDARY))
-                                .child("该操作会直接执行命令，请确认参数与仓库范围。"),
+                                .child(crate::tr!("confirm_custom_desc")),
                         ),
                 ),
         )
@@ -137,7 +137,7 @@ pub fn render(state: &AppState, entity: &Entity<AppState>) -> Div {
                         .text_size(px(11.0))
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .text_color(rgb(TEXT_SECONDARY))
-                        .child("命令"),
+                        .child(crate::tr!("field_command")),
                 )
                 .child(
                     div()
@@ -150,14 +150,14 @@ pub fn render(state: &AppState, entity: &Entity<AppState>) -> Div {
                     div()
                         .text_size(px(11.5))
                         .text_color(rgb(TEXT_SECONDARY))
-                        .child(format!("参数: {}", args.join(" "))),
+                        .child(crate::tr!("confirm_args", args.join(" "))),
                 ),
         )
         .child(
             div()
                 .text_size(px(12.0))
                 .text_color(rgb(TEXT_SECONDARY))
-                .child(format!("选中仓库 {repo_count} 个: {repo_names}")),
+                .child(crate::tr!("confirm_repos", repo_count, repo_names)),
         )
         .child(
             div()

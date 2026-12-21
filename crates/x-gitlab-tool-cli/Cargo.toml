@@ -1,6 +1,6 @@
 [package]
 name = "x-gitlab-tool"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2024"
 authors = ["x-george <work.george@outlook.com>"]
 description = "Batch manage GitLab repositories from the command line."

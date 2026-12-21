@@ -96,7 +96,7 @@ impl ProgressSink for ConsoleProgress {
             // 请求与执行过程明细：仅在 Debug 模式打印
             ProgressEvent::RequestStarted { url } => {
                 if self.verbose {
-                    self.info(format!("→ 请求 {url}"));
+                    self.info(crate::tr!("progress_request", url));
                 }
             }
             ProgressEvent::HttpStatus { status } => {
@@ -112,12 +112,12 @@ impl ProgressSink for ConsoleProgress {
             }
             ProgressEvent::ResponseBody { body } => {
                 if self.verbose {
-                    self.info(format!("响应: {body}"));
+                    self.info(crate::tr!("progress_response", body));
                 }
             }
             ProgressEvent::CloneStarted { display_path, url } => {
                 if self.verbose {
-                    self.info(format!("克隆 {display_path} <- {url}"));
+                    self.info(crate::tr!("progress_clone", display_path, url));
                 }
             }
             ProgressEvent::GitCommandStarted { args, cwd } => {
@@ -127,17 +127,17 @@ impl ProgressSink for ConsoleProgress {
             }
             ProgressEvent::GitFinished { code, .. } => {
                 if self.verbose {
-                    self.info(format!("git 结束 (code {})", code.unwrap_or(-1)));
+                    self.info(crate::tr!("progress_git_finished", code.unwrap_or(-1)));
                 }
             }
             ProgressEvent::RepoCheck { path } => {
                 if self.verbose {
-                    self.info(format!("检查 {}", path.display()));
+                    self.info(crate::tr!("progress_check", path.display()));
                 }
             }
             ProgressEvent::BranchCheck { branch } => {
                 if self.verbose {
-                    self.info(format!("切换分支 {branch}"));
+                    self.info(crate::tr!("progress_switch_branch", branch));
                 }
             }
             ProgressEvent::ForkStarted { project, target } => {
@@ -147,7 +147,7 @@ impl ProgressSink for ConsoleProgress {
             }
             ProgressEvent::WebhookStarted { project } => {
                 if self.verbose {
-                    self.info(format!("配置 Webhook: {project}"));
+                    self.info(crate::tr!("progress_configure_webhook", project));
                 }
             }
 
@@ -167,27 +167,29 @@ impl ProgressSink for ConsoleProgress {
             }
             ProgressEvent::ExecRepoFinished { .. } => {}
             ProgressEvent::NotGitRepo { path } => {
-                self.warning(format!("跳过非 git 目录: {}", path.display()))
+                self.warning(crate::tr!("progress_skip_non_git", path.display()))
             }
-            ProgressEvent::BranchMissing { repo, branch } => {
-                self.warning(format!("{} 缺少分支 {branch}", repo.display()))
-            }
-            ProgressEvent::CommitIdentity { name, email } => self.info(format!(
-                "提交身份: {} <{}>",
+            ProgressEvent::BranchMissing { repo, branch } => self.warning(crate::tr!(
+                "progress_branch_missing",
+                repo.display(),
+                branch
+            )),
+            ProgressEvent::CommitIdentity { name, email } => self.info(crate::tr!(
+                "progress_commit_identity",
                 name.unwrap_or_else(|| "-".to_string()),
                 email.unwrap_or_else(|| "-".to_string())
             )),
             ProgressEvent::EntryReadError { message } => {
-                self.stderr(format!("读取目录项失败: {message}"))
+                self.stderr(crate::tr!("progress_read_entry_failed", message))
             }
             ProgressEvent::Done { .. } => {}
             ProgressEvent::ForkFinished {
                 project, success, ..
             } => {
                 if success {
-                    self.success(format!("✓ Fork 成功: {project}"));
+                    self.success(crate::tr!("progress_fork_ok", project));
                 } else {
-                    self.stderr(format!("✗ Fork 失败: {project}"));
+                    self.stderr(crate::tr!("progress_fork_failed", project));
                 }
             }
             ProgressEvent::WebhookFinished {
@@ -196,11 +198,12 @@ impl ProgressSink for ConsoleProgress {
                 error,
             } => {
                 if success {
-                    self.success(format!("✓ Webhook 设置成功: {project}"));
+                    self.success(crate::tr!("progress_webhook_ok", project));
                 } else {
-                    self.stderr(format!(
-                        "✗ Webhook 设置失败: {project} - {}",
-                        error.unwrap_or_else(|| "失败".to_string())
+                    self.stderr(crate::tr!(
+                        "progress_webhook_failed",
+                        project,
+                        error.unwrap_or_else(|| crate::tr!("progress_failed"))
                     ));
                 }
             }
@@ -218,7 +221,7 @@ impl ProgressSink for ConsoleProgress {
                     .map(|value| format!(" ({value})"))
                     .unwrap_or_default();
                 if success {
-                    self.success(format!("✓ {action}成功: {target}{suffix}"));
+                    self.success(crate::tr!("progress_item_ok", action, target, suffix));
                 } else {
                     let reason = error
                         .as_deref()
@@ -226,14 +229,25 @@ impl ProgressSink for ConsoleProgress {
                         .filter(|value| !value.is_empty())
                         .map(|value| format!(" - {value}"))
                         .unwrap_or_default();
-                    self.stderr(format!("✗ {action}失败: {target}{suffix}{reason}"));
+                    self.stderr(crate::tr!(
+                        "progress_item_failed",
+                        action,
+                        target,
+                        suffix,
+                        reason
+                    ));
                 }
             }
         }
     }
 
     fn git_failure(&mut self, operation: GitOperation, kind: GitFailureKind, message: &str) {
-        self.stderr(format!("git {operation:?} {kind:?} 失败: {message}"));
+        self.stderr(crate::tr!(
+            "progress_git_op_failed",
+            format!("{operation:?}"),
+            format!("{kind:?}"),
+            message
+        ));
     }
 }
 

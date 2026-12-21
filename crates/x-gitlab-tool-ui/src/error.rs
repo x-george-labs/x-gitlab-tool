@@ -16,21 +16,56 @@
 
 //! GPUI 侧统一错误类型。
 
+use std::fmt;
+
 /// Profile 存储错误。
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum DbError {
-    #[error("failed to open database: {0}")]
-    Open(#[source] rusqlite::Error),
-    #[error("failed to migrate database: {0}")]
-    Migrate(#[source] rusqlite::Error),
-    #[error("database query failed: {0}")]
-    Query(#[source] rusqlite::Error),
-    #[error("profile not found")]
+    Open(rusqlite::Error),
+    Migrate(rusqlite::Error),
+    Query(rusqlite::Error),
     NotFound,
-    #[error("profile name already exists")]
     DuplicateName,
-    #[error("invalid profile: {0}")]
     Invalid(String),
-    #[error("database path error: {0}")]
-    Io(#[source] std::io::Error),
+    Io(std::io::Error),
+}
+
+impl fmt::Display for DbError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DbError::Open(error) => {
+                write!(formatter, "{}", crate::tr!("db_err_open", error))
+            }
+            DbError::Migrate(error) => {
+                write!(formatter, "{}", crate::tr!("db_err_migrate", error))
+            }
+            DbError::Query(error) => {
+                write!(formatter, "{}", crate::tr!("db_err_query", error))
+            }
+            DbError::NotFound => write!(formatter, "{}", crate::tr!("db_err_profile_not_found")),
+            DbError::DuplicateName => {
+                write!(formatter, "{}", crate::tr!("db_err_profile_duplicate"))
+            }
+            DbError::Invalid(message) => {
+                write!(
+                    formatter,
+                    "{}",
+                    crate::tr!("db_err_invalid_profile", message)
+                )
+            }
+            DbError::Io(error) => {
+                write!(formatter, "{}", crate::tr!("db_err_io", error))
+            }
+        }
+    }
+}
+
+impl std::error::Error for DbError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            DbError::Open(error) | DbError::Migrate(error) | DbError::Query(error) => Some(error),
+            DbError::Io(error) => Some(error),
+            DbError::NotFound | DbError::DuplicateName | DbError::Invalid(_) => None,
+        }
+    }
 }

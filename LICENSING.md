@@ -14,7 +14,7 @@ Copyright (C) 2026 x-george <work.george@outlook.com>
 | 参数 | 内容 |
 | --- | --- |
 | Licensor | x-george |
-| Licensed Work | `x-gitlab-tool`、`x-gitlab-tool-ui` 1.0.0 |
+| Licensed Work | `x-gitlab-tool`、`x-gitlab-tool-ui` 1.0.2 |
 | Additional Use Grant | 允许个人使用和企业内部生产使用 |
 | Change Date | 2030-12-13 |
 | Change License | GNU Affero General Public License v3.0 or later |

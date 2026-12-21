@@ -59,28 +59,26 @@ pub fn operation_kinds_for_mode(mode: ViewMode) -> Vec<OperationKind> {
 
 fn kind_label(kind: OperationKind) -> &'static str {
     match kind {
-        OperationKind::Fork => "fork到新仓库",
-        OperationKind::CloneToLocal => "拉取到本地",
-        OperationKind::SetWebhook => "设置Webhook",
-        OperationKind::Update => "更新",
-        OperationKind::SwitchBranch => "切换分支",
-        OperationKind::SetCommitIdentity => "修改提交人",
-        OperationKind::CustomCommand => "自定义指令",
+        OperationKind::Fork => crate::i18n::tr("action_fork"),
+        OperationKind::CloneToLocal => crate::i18n::tr("action_clone_to_local"),
+        OperationKind::SetWebhook => crate::i18n::tr("action_set_webhook"),
+        OperationKind::Update => crate::i18n::tr("action_update"),
+        OperationKind::SwitchBranch => crate::i18n::tr("action_switch_branch"),
+        OperationKind::SetCommitIdentity => crate::i18n::tr("action_set_commit_identity"),
+        OperationKind::CustomCommand => crate::i18n::tr("action_custom_command"),
     }
 }
 
 /// 当前操作所需的最小 GitLab Token 权限提示。
 fn token_permission_hint(kind: OperationKind) -> &'static str {
     match kind {
-        OperationKind::Fork => "当前功能所需 Token 权限：api（读写）",
-        OperationKind::CloneToLocal => {
-            "当前功能所需 Token 权限：read_api + read_repository（HTTP/S 克隆时）"
-        }
-        OperationKind::SetWebhook => "当前功能所需 Token 权限：api（读写）",
+        OperationKind::Fork => crate::i18n::tr("token_hint_api"),
+        OperationKind::CloneToLocal => crate::i18n::tr("token_hint_clone"),
+        OperationKind::SetWebhook => crate::i18n::tr("token_hint_api"),
         OperationKind::Update
         | OperationKind::SwitchBranch
         | OperationKind::SetCommitIdentity
-        | OperationKind::CustomCommand => "本地 git 操作，无需 GitLab API Token",
+        | OperationKind::CustomCommand => crate::i18n::tr("token_hint_local"),
     }
 }
 
@@ -252,7 +250,7 @@ fn webhook_events(state: &AppState, entity: &Entity<AppState>) -> Div {
                 .text_size(px(12.5))
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                 .text_color(rgb(TEXT))
-                .child("触发事件"),
+                .child(crate::tr!("webhook_events")),
         )
         .child(events)
 }
@@ -305,7 +303,7 @@ fn operation_select(
                 cx.notify();
             });
         })
-        .accessibility_label("选择操作")
+        .accessibility_label(crate::tr!("select_operation_a11y"))
         .accessibility_value(current)
         .w_full()
         .child(trigger);
@@ -406,7 +404,7 @@ fn operation_select(
 fn dir_picker(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) -> Div {
     let empty = state.operation.target_directory.trim().is_empty();
     let text = if empty {
-        "请选择目标目录".to_string()
+        crate::tr!("op_choose_dir")
     } else {
         state.operation.target_directory.clone()
     };
@@ -416,7 +414,7 @@ fn dir_picker(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) ->
     let dir_entity = entity.clone();
     let choose_dir = components::ep_button(
         ElementId::Name("choose-target-dir".into()),
-        "选择",
+        crate::tr!("btn_browse"),
         components::EpButtonKind::Default,
         true,
         move |_, window, cx| {
@@ -424,7 +422,7 @@ fn dir_picker(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) ->
                 files: false,
                 directories: true,
                 multiple: false,
-                prompt: Some("选择目标目录".into()),
+                prompt: Some(crate::tr!("prompt_select_target_dir").into()),
             });
             let input = dir_input.clone();
             let entity = dir_entity.clone();
@@ -448,7 +446,10 @@ fn dir_picker(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) ->
                     Ok(Err(error)) => {
                         cx.update(|_, app| {
                             entity.update(app, |state, cx| {
-                                state.log_error(format!("选择目录失败: {error:?}"));
+                                state.log_error(crate::tr!(
+                                    "err_select_dir_failed",
+                                    format!("{error:?}")
+                                ));
                                 cx.notify();
                             });
                         })
@@ -494,10 +495,10 @@ fn dir_picker(state: &AppState, inputs: &UiInputs, entity: &Entity<AppState>) ->
         .child(choose_dir);
 
     components::field_shell(
-        "目标地址",
+        crate::tr!("field_target_directory"),
         true,
         control,
-        Some("支持绝对路径，目录不存在时自动创建"),
+        Some(crate::i18n::tr("helper_target_dir")),
     )
 }
 
@@ -559,7 +560,7 @@ pub fn render(
         .gap_2()
         .w_full()
         .child(div().flex_1().min_w(px(0.0)).child(components::field_shell(
-            "选择操作",
+            crate::tr!("field_select_operation"),
             false,
             operation_select(state, inputs, entity),
             None,
@@ -584,54 +585,54 @@ pub fn render(
     match state.operation.kind {
         OperationKind::Fork => {
             form = form.child(components::material_input(
-                "目标地址",
+                crate::tr!("field_target_path"),
                 &inputs.target_group,
                 true,
-                Some("目标 group 路径，例如 group/subgroup"),
+                Some(crate::i18n::tr("helper_target_group")),
             ));
         }
         OperationKind::CloneToLocal => {
-            form = form
-                .child(dir_picker(state, inputs, entity))
-                .child(components::material_input(
-                    "默认分支",
-                    &inputs.branch,
-                    false,
-                    Some("留空则使用项目默认分支"),
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap_4()
-                        .w_full()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .child(components::readonly_field("提交人", commit_name)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .child(components::readonly_field("邮箱", commit_email)),
-                        ),
-                );
+            form =
+                form.child(dir_picker(state, inputs, entity))
+                    .child(components::material_input(
+                        crate::tr!("field_default_branch"),
+                        &inputs.branch,
+                        false,
+                        Some(crate::i18n::tr("helper_default_branch")),
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap_4()
+                            .w_full()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .child(components::readonly_field(
+                                        crate::tr!("field_committer"),
+                                        commit_name,
+                                    )),
+                            )
+                            .child(div().flex_1().min_w(px(0.0)).child(
+                                components::readonly_field(crate::tr!("field_email"), commit_email),
+                            )),
+                    );
         }
         OperationKind::SetWebhook => {
             form = form
                 .child(components::material_input(
-                    "Webhook 地址",
+                    crate::tr!("field_webhook_url"),
                     &inputs.webhook_url,
                     true,
                     None,
                 ))
                 .child(components::material_input(
-                    "Secret",
+                    crate::tr!("field_secret"),
                     &inputs.webhook_secret,
                     false,
-                    Some("可选：用于验证请求的签名密钥"),
+                    Some(crate::i18n::tr("helper_webhook_secret")),
                 ))
                 .child(webhook_events(state, entity))
                 .child(
@@ -643,7 +644,7 @@ pub fn render(
                         .text_color(rgb(TEXT))
                         .child(
                             Checkbox::new(ElementId::Name("wh-ssl".into()))
-                                .label("启用 SSL 校验")
+                                .label(crate::tr!("webhook_ssl_verify"))
                                 .checked(state.operation.webhook_ssl_verify)
                                 .on_click({
                                     let entity = entity.clone();
@@ -660,15 +661,15 @@ pub fn render(
         }
         OperationKind::Update => {
             form = form.child(components::material_input(
-                "分支",
+                crate::tr!("field_branch"),
                 &inputs.branch,
                 true,
-                Some("支持多个分支，使用逗号分隔"),
+                Some(crate::i18n::tr("helper_branches_multi")),
             ));
         }
         OperationKind::SwitchBranch => {
             form = form.child(components::material_input(
-                "分支",
+                crate::tr!("field_branch"),
                 &inputs.branch,
                 true,
                 None,
@@ -677,24 +678,24 @@ pub fn render(
         OperationKind::SetCommitIdentity => {
             form = form
                 .child(components::material_input(
-                    "提交人",
+                    crate::tr!("field_committer"),
                     &inputs.op_commit_name,
                     true,
-                    Some("新的 git user.name"),
+                    Some(crate::i18n::tr("helper_git_user_name")),
                 ))
                 .child(components::material_input(
-                    "提交邮箱",
+                    crate::tr!("field_commit_email"),
                     &inputs.op_commit_email,
                     false,
-                    Some("可选；留空则只修改提交人"),
+                    Some(crate::i18n::tr("helper_commit_email_optional")),
                 ));
         }
         OperationKind::CustomCommand => {
             form = form.child(components::material_input(
-                "命令",
+                crate::tr!("field_command"),
                 &inputs.command,
                 true,
-                Some("例如：git status"),
+                Some(crate::i18n::tr("helper_command")),
             ));
         }
     }
@@ -705,7 +706,11 @@ pub fn render(
         let stop_entity = entity.clone();
         components::ep_button(
             ElementId::Name("stop-operation".into()),
-            if stopping { "停止中" } else { "停止" },
+            if stopping {
+                crate::tr!("btn_stopping")
+            } else {
+                crate::tr!("btn_stop")
+            },
             components::EpButtonKind::Danger,
             !stopping,
             move |_, _, cx| {
@@ -719,7 +724,7 @@ pub fn render(
         let start_entity = entity.clone();
         components::ep_button(
             ElementId::Name("start-operation".into()),
-            "开始执行",
+            crate::tr!("btn_start"),
             components::EpButtonKind::Primary,
             can_start(state),
             move |_, _, cx| {
@@ -894,12 +899,12 @@ pub fn render(
     }
 
     let hint = match state.operation.status {
-        OperationStatus::Running => "正在执行，点击停止可中断".to_string(),
-        OperationStatus::Stopping => "正在停止…".to_string(),
+        OperationStatus::Running => crate::tr!("hint_running"),
+        OperationStatus::Stopping => crate::tr!("hint_stopping"),
         OperationStatus::Idle if can_start(state) => {
-            format!("已选择 {} 个可执行项目", state.selection.selected_count())
+            crate::tr!("hint_selected", state.selection.selected_count())
         }
-        OperationStatus::Idle => "选择项目并填写必填项后可执行".to_string(),
+        OperationStatus::Idle => crate::tr!("hint_idle"),
     };
 
     let scroll_id = ElementId::Name("operation-scroll".into());

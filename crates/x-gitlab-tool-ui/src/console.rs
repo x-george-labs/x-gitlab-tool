@@ -440,10 +440,8 @@ mod tests {
         buffer.push(ConsoleLine::stdout("beta 中文"));
         let expected = buffer.format_all();
 
-        let dir = std::env::temp_dir().join(format!(
-            "x-gitlab-tool-console-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("x-gitlab-tool-console-test-{}", std::process::id()));
         let path = dir.join("export.txt");
         write_lines_to_file(&path, buffer.lines()).unwrap();
         let written = std::fs::read_to_string(&path).unwrap();

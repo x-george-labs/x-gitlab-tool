@@ -61,7 +61,9 @@ pub fn render(state: &AppState, entity: &Entity<AppState>) -> Div {
         actions = actions.child(mode_switch(state, entity));
     }
 
-    actions = actions.child(avatar(state, entity));
+    actions = actions
+        .child(language_switch(entity))
+        .child(avatar(state, entity));
 
     let action_bar = div()
         .flex()
@@ -93,17 +95,55 @@ fn mode_switch(state: &AppState, entity: &Entity<AppState>) -> Div {
         .rounded(px(RADIUS_PILL))
         .bg(rgb(SURFACE_CONTAINER))
         .child(segment(
-            "本地仓库",
+            crate::i18n::tr("mode_local"),
             state.mode == ViewMode::Local,
             ViewMode::Local,
             entity,
         ))
         .child(segment(
-            "远端仓库",
+            crate::i18n::tr("mode_remote"),
             state.mode == ViewMode::Remote,
             ViewMode::Remote,
             entity,
         ))
+}
+
+/// 顶部中英文切换按钮。
+fn language_switch(entity: &Entity<AppState>) -> impl IntoElement {
+    let current = crate::i18n::current();
+    let label = match current {
+        crate::i18n::Lang::Zh => "中文",
+        crate::i18n::Lang::En => "EN",
+    };
+    let tooltip = match current {
+        crate::i18n::Lang::Zh => crate::i18n::tr("lang_tooltip_to_en"),
+        crate::i18n::Lang::En => crate::i18n::tr("lang_tooltip_to_zh"),
+    };
+    let entity = entity.clone();
+    div()
+        .id(ElementId::Name("language-switch".into()))
+        .h(px(34.0))
+        .px(px(12.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .rounded(px(RADIUS_PILL))
+        .bg(rgb(SURFACE_CONTAINER))
+        .text_size(px(12.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(TEXT_SECONDARY))
+        .hover(|this| this.bg(rgb(BG_TRACK)).text_color(rgb(PRIMARY)))
+        .child(
+            Icon::new(IconName::Globe)
+                .size(px(14.0))
+                .text_color(rgb(TEXT_SECONDARY)),
+        )
+        .child(label)
+        .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
+        .on_click(move |_, window, cx| {
+            app::toggle_language(&entity, window, cx);
+        })
 }
 
 fn segment(
@@ -332,7 +372,7 @@ pub fn render_profile_menu(state: &AppState, entity: &Entity<AppState>) -> Div {
                 .text_color(rgb(PRIMARY))
                 .hover(|this| this.bg(rgb(PRIMARY_CONTAINER)))
                 .child(Icon::new(IconName::Plus).size(px(15.0)))
-                .child("新增 Profile")
+                .child(crate::tr!("btn_new_profile"))
                 .on_click(move |_, window, cx| {
                     let inputs = new_entity.read(cx).inputs.clone();
                     if let Some(inputs) = inputs {

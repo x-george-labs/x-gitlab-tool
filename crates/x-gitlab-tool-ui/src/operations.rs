@@ -19,23 +19,48 @@
 pub mod model;
 pub mod runner;
 
+use std::fmt;
+
 pub use model::{OperationKind, OperationOutcome, OperationRequest};
 pub use runner::OperationRunner;
 
 /// 操作层错误。
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum OperationError {
-    #[error("invalid request: {0}")]
     InvalidRequest(String),
-    #[error("command is empty")]
     EmptyCommand,
-    #[error("failed to parse command: {0}")]
     ParseCommand(String),
-    #[error("GitLab error: {0}")]
     Api(String),
-    #[error("workflow error: {0}")]
     Workflow(String),
 }
+
+impl fmt::Display for OperationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            OperationError::InvalidRequest(message) => {
+                write!(
+                    formatter,
+                    "{}",
+                    crate::tr!("op_err_invalid_request", message)
+                )
+            }
+            OperationError::EmptyCommand => {
+                write!(formatter, "{}", crate::tr!("op_err_empty_command"))
+            }
+            OperationError::ParseCommand(message) => {
+                write!(formatter, "{}", crate::tr!("op_err_parse_command", message))
+            }
+            OperationError::Api(message) => {
+                write!(formatter, "{}", crate::tr!("op_err_api", message))
+            }
+            OperationError::Workflow(message) => {
+                write!(formatter, "{}", crate::tr!("op_err_workflow", message))
+            }
+        }
+    }
+}
+
+impl std::error::Error for OperationError {}
 
 /// 把用户输入解析成传给 git 的参数；不经过 shell。
 ///

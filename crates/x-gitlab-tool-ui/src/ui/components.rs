@@ -361,13 +361,13 @@ pub fn visibility_badge(visibility: &str) -> Option<Div> {
     match visibility {
         "private" => Some(icon_badge(
             IconName::Lock,
-            "私有",
+            crate::tr!("badge_private"),
             PRIMARY_CONTAINER,
             ON_PRIMARY_CONTAINER,
         )),
         "internal" => Some(icon_badge(
             IconName::Globe,
-            "内部",
+            crate::tr!("badge_internal"),
             SURFACE_CONTAINER,
             TEXT_SECONDARY,
         )),

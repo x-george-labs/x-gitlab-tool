@@ -28,6 +28,7 @@ use crate::gitlab::{
     GitLabTree, REMOTE_PAGE_SIZE, RemoteNode, build_child_nodes, build_search_nodes,
     build_top_level_nodes,
 };
+use crate::i18n::{self, Lang};
 use crate::local::scan_root;
 use crate::operations::{OperationRequest, OperationRunner};
 use crate::progress::ConsoleProgress;
@@ -36,6 +37,7 @@ use crate::state::{
     AppState, LOCAL_PAGE_SIZE, OperationStatus, Page, RemoteListPager, UiEvent, ViewMode,
     is_scroll_near_bottom,
 };
+use crate::tr;
 use crate::ui;
 use crate::ui::components::{BG_PAGE, TEXT};
 
@@ -63,26 +65,29 @@ impl UiInputs {
     fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
             target_group: cx.new(|cx| InputState::new(window, cx).placeholder("vip/tools")),
-            target_dir: cx.new(|cx| InputState::new(window, cx).placeholder("本地目标目录")),
+            target_dir: cx.new(|cx| InputState::new(window, cx).placeholder(tr!("ph_target_dir"))),
             branch: cx.new(|cx| InputState::new(window, cx).default_value("*")),
-            search: cx.new(|cx| InputState::new(window, cx).placeholder("搜索项目")),
+            search: cx.new(|cx| InputState::new(window, cx).placeholder(tr!("ph_search_projects"))),
             command: cx.new(|cx| InputState::new(window, cx).placeholder("status --short")),
             webhook_url: cx
                 .new(|cx| InputState::new(window, cx).placeholder("https://hooks.example.com/...")),
             webhook_secret: cx
-                .new(|cx| InputState::new(window, cx).placeholder("Secret 令牌（可选）")),
-            form_name: cx.new(|cx| InputState::new(window, cx).placeholder("Profile 名称")),
+                .new(|cx| InputState::new(window, cx).placeholder(tr!("ph_webhook_secret"))),
+            form_name: cx.new(|cx| InputState::new(window, cx).placeholder(tr!("ph_profile_name"))),
             form_repo: cx
                 .new(|cx| InputState::new(window, cx).placeholder("https://gitlab.example.com")),
             form_token: cx
                 .new(|cx| InputState::new(window, cx).placeholder("Personal Access Token")),
-            form_commit_name: cx.new(|cx| InputState::new(window, cx).placeholder("提交人")),
-            form_commit_email: cx.new(|cx| InputState::new(window, cx).placeholder("邮箱")),
-            op_commit_name: cx.new(|cx| InputState::new(window, cx).placeholder("提交人 username")),
+            form_commit_name: cx
+                .new(|cx| InputState::new(window, cx).placeholder(tr!("ph_committer"))),
+            form_commit_email: cx
+                .new(|cx| InputState::new(window, cx).placeholder(tr!("ph_email"))),
+            op_commit_name: cx
+                .new(|cx| InputState::new(window, cx).placeholder(tr!("ph_committer_username"))),
             op_commit_email: cx
-                .new(|cx| InputState::new(window, cx).placeholder("提交邮箱（可选）")),
+                .new(|cx| InputState::new(window, cx).placeholder(tr!("ph_commit_email_optional"))),
             console_search: cx
-                .new(|cx| InputState::new(window, cx).placeholder("搜索日志，回车确认")),
+                .new(|cx| InputState::new(window, cx).placeholder(tr!("ph_console_search"))),
         }
     }
 
@@ -105,6 +110,40 @@ impl UiInputs {
             self.console_search.clone(),
         ]
     }
+
+    pub fn apply_placeholders(&self, window: &mut Window, cx: &mut App) {
+        let entries = [
+            (&self.target_dir, tr!("ph_target_dir")),
+            (&self.search, tr!("ph_search_projects")),
+            (&self.webhook_secret, tr!("ph_webhook_secret")),
+            (&self.form_name, tr!("ph_profile_name")),
+            (&self.form_commit_name, tr!("ph_committer")),
+            (&self.form_commit_email, tr!("ph_email")),
+            (&self.op_commit_name, tr!("ph_committer_username")),
+            (&self.op_commit_email, tr!("ph_commit_email_optional")),
+            (&self.console_search, tr!("ph_console_search")),
+        ];
+        for (input, placeholder) in entries {
+            input.update(cx, |state, cx| {
+                state.set_placeholder(placeholder, window, cx);
+            });
+        }
+    }
+}
+
+/// 切换界面语言：同步输入框占位符、持久化到数据库并触发重绘。
+pub fn toggle_language(entity: &Entity<AppState>, window: &mut Window, cx: &mut App) {
+    let next = i18n::toggle();
+    let inputs = entity.read(cx).inputs.clone();
+    if let Some(inputs) = inputs {
+        inputs.apply_placeholders(window, cx);
+    }
+    entity.update(cx, |state, cx| {
+        if let Err(error) = state.store.set_setting("language", Some(next.code())) {
+            state.log_error(error.to_string());
+        }
+        cx.notify();
+    });
 }
 
 fn open_store() -> ProfileStore {
@@ -579,7 +618,7 @@ fn spawn_remote_list_page(
             state.remote.loading = false;
             state.remote.loading_more = false;
             state.remote.error = None;
-            state.log_error("请先在 Profile 页配置账号");
+            state.log_error(tr!("err_configure_profile_first"));
             cx.notify();
         });
         return;
@@ -908,7 +947,7 @@ pub fn start_local_scan(entity: &Entity<AppState>, root: PathBuf, cx: &mut App) 
         state.local.repo_statuses.clear();
         state.local.repo_statuses_loading = false;
         state.local.reload_repo_statuses = false;
-        state.log_info(format!("开始扫描本地目录: {}", root.display()));
+        state.log_info(tr!("log_scan_start", root.display()));
         cx.notify();
     });
     handle.spawn(async move {
@@ -981,7 +1020,7 @@ pub fn start_operation(entity: &Entity<AppState>, request: OperationRequest, cx:
     let Some(profile) = profile else {
         entity.update(cx, |state, cx| {
             state.operation.status = OperationStatus::Idle;
-            state.log_error("请先配置 Profile");
+            state.log_error(tr!("err_configure_profile"));
             cx.notify();
         });
         return;
@@ -996,7 +1035,7 @@ pub fn start_operation(entity: &Entity<AppState>, request: OperationRequest, cx:
         state.operation.active_kind = Some(request_kind);
         state.operation.confirm = None;
         state.console.push_operation_separator();
-        state.log_info(format!("开始执行: {label}"));
+        state.log_info(tr!("log_operation_start", label));
         cx.notify();
     });
     handle.spawn(async move {
@@ -1022,7 +1061,7 @@ pub fn stop_operation(entity: &Entity<AppState>, cx: &mut App) {
         };
         cancel.cancel();
         state.operation.status = OperationStatus::Stopping;
-        state.log_warning("正在停止操作…");
+        state.log_warning(tr!("log_stopping_operation"));
         cx.notify();
     });
 }
@@ -1035,13 +1074,13 @@ async fn wait_for_cancel(cancel: CancelToken) {
 
 fn request_label(request: &OperationRequest) -> &'static str {
     match request {
-        OperationRequest::Fork { .. } => "fork到新仓库",
-        OperationRequest::CloneToLocal { .. } => "拉取到本地",
-        OperationRequest::SetWebhook { .. } => "设置Webhook",
-        OperationRequest::Update { .. } => "更新",
-        OperationRequest::SwitchBranch { .. } => "切换分支",
-        OperationRequest::SetCommitIdentity { .. } => "修改提交人",
-        OperationRequest::CustomCommand { .. } => "自定义指令",
+        OperationRequest::Fork { .. } => i18n::tr("action_fork"),
+        OperationRequest::CloneToLocal { .. } => i18n::tr("action_clone_to_local"),
+        OperationRequest::SetWebhook { .. } => i18n::tr("action_set_webhook"),
+        OperationRequest::Update { .. } => i18n::tr("action_update"),
+        OperationRequest::SwitchBranch { .. } => i18n::tr("action_switch_branch"),
+        OperationRequest::SetCommitIdentity { .. } => i18n::tr("action_set_commit_identity"),
+        OperationRequest::CustomCommand { .. } => i18n::tr("action_custom_command"),
     }
 }
 
@@ -1049,12 +1088,18 @@ pub fn run() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
+            i18n::init();
             gpui_kit::init(cx);
             crate::theme::apply_material_theme(cx);
             gpui_kit::open_window(crate::theme::window_options(cx), cx, |window, cx| {
                 let (console_tx, mut console_rx) = tokio::sync::mpsc::unbounded_channel();
                 let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
                 let store = Arc::new(open_store());
+                if let Ok(Some(value)) = store.get_setting("language")
+                    && let Some(lang) = Lang::parse(&value)
+                {
+                    i18n::set_lang(lang);
+                }
                 let runtime = AppRuntime::new().expect("tokio runtime");
 
                 let state = cx.new(|cx| {
@@ -1111,15 +1156,16 @@ pub fn run() {
                             }
                             continue;
                         }
-                        let (reload_users, reload_statuses) = event_state.update(cx, |state, cx| {
-                            state.handle_event(event);
-                            let reload_users = state.local.reload_commit_users;
-                            state.local.reload_commit_users = false;
-                            let reload_statuses = state.local.reload_repo_statuses;
-                            state.local.reload_repo_statuses = false;
-                            cx.notify();
-                            (reload_users, reload_statuses)
-                        });
+                        let (reload_users, reload_statuses) =
+                            event_state.update(cx, |state, cx| {
+                                state.handle_event(event);
+                                let reload_users = state.local.reload_commit_users;
+                                state.local.reload_commit_users = false;
+                                let reload_statuses = state.local.reload_repo_statuses;
+                                state.local.reload_repo_statuses = false;
+                                cx.notify();
+                                (reload_users, reload_statuses)
+                            });
                         if reload_users {
                             cx.update(|cx| load_local_commit_users(&event_state, cx));
                         }
